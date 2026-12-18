@@ -25,7 +25,7 @@ Target capability 不只是 `bool supports_sv`。例如 OverKey 可以解析 `.o
 | Mine | 無共通語義，預設錯誤 | `Type: Mine` | 預設錯誤 |
 | 判定時間 | 整數 ms | 整數 ms | 整數 ms |
 | BPM／meter | Uninherited TimingPoint | TimingPoint | 寫入 `.osu`，但依 OverKey profile 驗證支援程度 |
-| 明確全域正向 step ScrollMap | BPM-compensated inherited points | normalized SV | 目前核心沒有 SV，預設拒絕非平凡明確 scroll |
+| 明確全域正向 step ScrollMap | BPM-compensated inherited points | BPM-compensated denormalized SV | 目前核心沒有 SV，任何明確 ScrollMap 均拒絕 |
 | `scroll: null` | 原生預設 SV 1，速度可隨 BPM | 原生預設 denormalized 行為 | 原生固定捲動行為 |
 | 多 scroll group／SSF／stop／reverse | 不屬於 BMIR v1 | 不屬於 BMIR v1 | 不屬於 BMIR v1 |
 | Hitsound 全保真 | 非 v1 核心，先輸出預設 | 非 v1 核心，先輸出預設 | 非 v1 核心 |
@@ -48,7 +48,7 @@ Target capability 不只是 `bool supports_sv`。例如 OverKey 可以解析 `.o
 t_ms = floor((t_us + 500) / 1000)
 ```
 
-除法以數學 floor 定義，不是 Rust 對負數向零截斷。此規則是「無條位進位到最近毫秒，剛好 0.5 ms 時向 timeline 正方向」：
+除法以數學 floor 定義，不是 Rust 對負數向零截斷。此規則是「四捨五入到最近毫秒，剛好 0.5 ms 時向 timeline 正方向（ties toward positive infinity）」：
 
 | IR µs | Target ms |
 |---:|---:|
@@ -81,19 +81,37 @@ t_ms = floor((t_us + 500) / 1000)
 - timing 或 scroll 中原本唯一的時間，在 `f64`／`f32` lowering 後是否撞值或失去原有順序。
 - 所有時間是否 finite，且落在 target／profile 接受的範圍。
 
-無法保住結構時預設失敗。不能靜默把零長度 Hold 轉 Tap、留一個撞在一起的 timing point，或刪掉較晚的 note。具名 loss category 被允許時才可進行對應修正，並以 ObjectId 回報。
+無法保住結構時回報 target error。不能把零長度 Hold 轉 Tap、留一個撞在一起的 timing point，或刪掉較晚的 note；v1 沒有可 opt-in 的 Hold reduction。`DropMines`／`DropScroll` 只移除 caller 明確允許的核心內容，不能用來掩蓋其他結構錯誤。Emitter 先建立套用了 loss policy 的 lowering view，再量化其餘物件與控制點，因此遭捨棄的 scroll point 不會留下幽靈 collision，保留下來的錯誤仍完整回報。
 
-初版三個 playable profile 一律要求 lowering 後的 object、timing 與 scroll 時間 `>= 0`；指定 preview 時也不得小於零，未指定則由各 target 的 sentinel／預設值表示。這是保守的相容性 profile，不是宣稱各格式語法無法保存負數。日後若對特定 client 驗證負時間，應另設 opt-in profile；後端不得自行平移整張圖或裁掉負時間物件。
+### 3.4 初版時間範圍
 
-### 3.4 Tempo 與倍率精度
+三個 playable profile 共用以下保守範圍；這是 profile restriction，不是主張各格式絕對無法保存其他數值：
+
+| 欄位 | Lowering 後的接受範圍 |
+|---|---|
+| Object head／tail | 整數毫秒 `0..=2_147_483_647`（signed 32-bit） |
+| 指定的 preview | 整數毫秒 `0..=2_147_483_647` |
+| Timing／scroll control time | 浮點毫秒數值必須 finite，且 `0 <= t <= 2_147_483_647` |
+
+- Quaver 的 HitObject／preview 與 OverKey parser 均實際使用 signed 32-bit integer；osu profile 採相同上限，避免同一 IR 在共用管線出現不一致的隱含截斷。
+- 在套用 loss policy 後，**凡保留下來的原始 `Time < 0`，包括 preview，都先回 `E_TARGET_TIME_RANGE`，不進入 playable profile emit。** 因此 `preview_time_us=-1`、`-500`、`-501` 都拒絕，即使 `-500` 若單獨套公式會得到 0；3.1 的負值表格只用於共用量化函式的單元測試與未來 profile，不是讓首批 emitter 接受負 preview 的漏洞。
+- 原始時間通過非負檢查後，再依欄位種類完成 3.1 或 3.2 lowering 並檢查表中上限；例如 `2_147_483_647_500 µs` 的 object 會量化成 `2_147_483_648 ms`，必須拒絕，不得 clamp。
+- `f32` 不能精確表示 2,147,483,647；control time 降到 `f32` 後必須再次檢查上限，不可只檢查原始有理數。太長歌曲或 float overflow 同樣拒絕。
+- 未指定 preview 不是數值 `-1` 的 IR 時間：osu／OverKey 輸出 sentinel `PreviewTime: -1`，Quaver 使用預設 `SongPreviewTime: 0`，不受非負規則額外豁免其他欄位。
+
+日後若對特定 client 驗證負時間或更長時間軸，應另設 opt-in profile；後端不得自行平移整張圖、截斷至 32-bit 或裁掉範圍外物件。
+
+### 3.5 Tempo 與倍率精度
 
 Core 的 beat length 是 Rational；target 的十進位 tempo 是 lowering 邊界：
 
 - osu `beatLength_ms = beat_length_us / 1000`，以 finite `f64` 十進位小數輸出。
 - Quaver `Bpm = 60_000_000 / beat_length_us`，SV multiplier 與 timing／scroll 時間皆以 target 實際接受的 finite `f32` 精度輸出。
-- 中間計算使用 Rational；只在最後轉成 target 需要的 float。格式化使用 deterministic shortest-roundtrip representation，不使用 locale 小數逗號。
+- Target 公式依 core 3.2 以 arbitrary-precision integer 中間值計算精確有理結果、約分並確認最終值可表示成核心 Rational，最後才轉成 target 需要的 float。格式化使用 deterministic shortest-roundtrip representation，不使用 locale 小數逗號。
 - 轉換結果必須 finite、符合該欄位正負號與上下限。禁止輸出 `NaN`、`inf`、零 beat length、負 BPM 或非正核心 SV。
 - 這一步不反過來修改已量化的 object ms；否則會讓時間誤差隨變速累積。
+
+例如 `m = 10^20`、`Lcur = Lref = 10^20 µs` 時，共享 Q 必須得到 `10^20`。若先形成 `m * Lcur = 10^40` 就因 i128 overflow 失敗是不合規的；實作必須 cross-cancel 或用 arbitrary-precision 中間值先得到最終約分。反過來，若最終 canonical numerator／denominator 任一超出 i128，則回 `E_TARGET_NUMERIC_RANGE`，即使某個 target float 似乎能近似也不能偷跑。
 
 例行精度降低不必洗版成每個音符一則 warning，但 emitter 可提供彙總的 quantization report；非例行語義改變仍是 error／explicit loss。
 
@@ -115,11 +133,11 @@ Creator / Version / Source / Tags
 
 [Difficulty]
 CircleSize: <K>
-OverallDifficulty: <OsuOptions；預設 5>
-HPDrainRate: <OsuOptions；預設 5>
+OverallDifficulty: <OsuOptions；預設 5.0>
+HPDrainRate: <OsuOptions；預設 5.0>
 ```
 
-OD／HP 是 emitter options，不是 core 的判定語義。Unicode metadata 優先填入對應的 `*Unicode` 欄位；未提供時使用一般文字欄位的值。有背景資產時輸出標準 `[Events]` 背景列。資產檔名安全規則見第 7 節。
+OD／HP 是 emitter options，不是 core 的判定語義。初版 `OsuOptions` 對兩者使用獨立 `DifficultyTenths(u8)`，接受 `0..=100`，代表 0.0–10.0、步進 0.1；預設皆為 50，序列化固定成一位小數（例如 `5.0`、`8.5`）。其他值或別種 option variant 回報 `E_TARGET_OPTIONS`，不取最近值、不 clamp，也不以 binary float 作設定直到最後才猜格式。Unicode metadata 優先填入對應的 `*Unicode` 欄位；未提供時使用一般文字欄位的值。有背景資產時輸出標準 `[Events]` 背景列。資產檔名安全規則見第 7 節。
 
 ### 4.2 Lane 至 X
 
@@ -158,10 +176,10 @@ SV(t) = m(t) * Lcur(t) / Lref
 在下列每個時間都必須重新計算有效 SV：
 
 1. 第一個 timing point（建立 initial multiplier）。
-2. 每個後續 timing point（`Lcur` 改變）。
+2. 每個後續 timing point（即使 BPM 不變、只改 meter 亦然）。
 3. 每個 scroll point（`m` 改變）。
 
-即使倍率只有 BPM 補償所需的改變，也不能只在 IR scroll point 輸出；否則變速後會不符合 BMIR 的 BPM-independent scroll 定義。相鄰且數學上相等的重複 inherited points 可在不跨越事件的前提下省略。
+即使倍率只有 BPM 補償所需的改變，也不能只在 IR scroll point 輸出；否則變速後會不符合 BMIR 的 BPM-independent scroll 定義。**初版不做 redundant-point elimination：上述聯集的每個不同原始時間都保留一個 inherited point。** 每個 uninherited point 都會建立 SV 1 的 target state，所以 timing point 上永遠需要同刻 inherited point 來覆寫；即使其 SV 數學上等於前一段，也不能省略。Scroll-only 重複倍率在初版同樣直接保留，避免任何「可否視為冗餘」歧義。
 
 同一個原始 `at_us` 同時有 tempo 與 scroll event 時，先以 Rational 合併，使用兩者生效後的 `Lcur` 與 `m` 產生一個 inherited point。若 lowering 後兩個**原本不同**的 event times 變成相同 target 數值，預設回報 collision，不把它們偽裝成原本同刻的事件。
 
@@ -169,7 +187,9 @@ SV(t) = m(t) * Lcur(t) / Lref
 osu inherited beatLength = -100 / SV
 ```
 
-必須使用有理數計算後再轉十進位，並驗證 finite、非零與遊戲可接受範圍。同一時間若需同時輸出 uninherited 與 inherited，固定輸出順序並以 osu decoder／實機 golden test 確認套用該新 tempo 的 SV；不得靠目前 array 的偶然順序。
+必須使用有理數計算後再轉十進位，並驗證 finite、非零與遊戲可接受範圍。
+
+同一時間若需同時輸出兩種 point，**writer 固定先輸出 uninherited，再輸出 inherited**，且 inherited value 已依該同刻新生的 `Lcur` 計算。全局 `[TimingPoints]` 依 lowered time 遞增；同刻只有上述一組固定次序，不做不穩定排序。基準 osu decoder 會把 uninherited 建立的各類 control point 放到 pending list 前方，再讓後續 inherited 的非 timing state 覆寫同類狀態；官方 `overlapping-control-points.osu` regression fixture 也把這兩種文字順序視為等價。Golden test 必須明確解析同刻最終生效的 timing 與 SV，不能只比對行數。
 
 ## 5. Quaver lowering
 
@@ -192,19 +212,49 @@ osu inherited beatLength = -100 / SV
 
 `scroll: null` 時保留 Quaver 原生 denormalized 模式，不主動建立 ScrollMap 所代表的跨遊戲等速效果。
 
-明確 ScrollMap 使用官方 API 的 normalized 模式：
+明確 ScrollMap 使用官方 API 的 **denormalized** 模式。Normalized 模式的 multiplier 沒有可直接保存 `Lref` 的欄位，不能只把 `m` 填入就宣稱保留 BMIR 速度。Quaver 官方 `DenormalizeSVs()` 也以 `normalized / (currentBpm / baseBpm)` 補償 BPM，證明 denormalized multiplier 與當下 BPM 相乘。對 BMIR 每個有效事件計算：
 
-```yaml
-BPMDoesNotAffectScrollVelocity: true
-InitialScrollVelocity: <initial_multiplier>
-SliderVelocities:
-  - StartTime: <lowered f32 milliseconds>
-    Multiplier: <lowered f32 m>
+```text
+Q(t) = m(t) * Lcur(t) / Lref
+Q(t) / Lcur(t) = m(t) / Lref = V(t)
 ```
 
-此模式讓 BPM 不直接改變 SV，故 BMIR 的 reference 已經用於選定 `m=1` 的意義，不用再將每個 tempo point 複製成額外 SV。初版只輸出 default scroll group，不生成 `TimingGroups` 或 `ScrollSpeedFactors`。
+輸出形狀為：
 
-`f32` lowering 若將多個 SV points 合併成同一數值，預設失敗；不能因 YAML 可寫就假設 Quaver 會確定地選最後一個。
+```yaml
+BPMDoesNotAffectScrollVelocity: false
+# InitialScrollVelocity 省略／0；此欄位只對 normalized 模式生效。
+SliderVelocities:
+  - StartTime: <lowered f32 milliseconds>
+    Multiplier: <lowered f32 Q>
+```
+
+產生 Q 的 event times 是 timing points 與 scroll points 的聯集，規則與 osu 4.3 相同：
+
+1. 第一個 timing point 必須有一個 Q，建立 denormalized 模式所需的 initial multiplier。
+2. 每個後續 timing point 都重新輸出 Q，因為 `Lcur` 改變且 Quaver timing point 會重置先前 SV 狀態。
+3. 每個 scroll point 重新輸出 Q，因為 `m` 改變。
+4. 同一原始 `at_us` 的兩類事件先以 Rational 合併成單一 Q，使用同刻生效後的 `Lcur` 與 `m`；原本不同的時間若在 f32 lowering 後撞值則報錯。
+
+例如同一 timing 下，`m=1`、`Lcur=500000 µs` 時：`Lref=500000` 輸出 `Q=1`，而 `Lref=250000` 輸出 `Q=2`，兩者 core 速度分別為 `1/500000` 與 `1/250000`，不再產生相同 `.qua`。反向把 `Lref` 與所有 `m` 同乘一正數時，Q 不變，符合 core 等價性。
+
+所有 Q 先依 core 3.2 的精確有理數規則計算，再各自降至 finite `f32 > 0`；不得從已量化的 note ms 反推。與 osu 一樣，初版不做 redundant-point elimination：聯集的每個不同原始時間都保留一個 Q，尤其 timing point 上為維持 reset 後語義所需的 Q 不可省略，scroll-only 重複倍率也直接保留。初版只輸出 default scroll group，不生成 `TimingGroups` 或 `ScrollSpeedFactors`。
+
+### 5.3 Runtime normalization guard
+
+直接欄位是 finite `f32` 仍不足夠：Quaver 會依 **common BPM** 將 denormalized map normalize，乘上 `currentBpm / baseBpm` 時，派生值仍可能 overflow 成 infinity 或 underflow 成零。因此 Quaver emitter 在完成整份 target model 後，必須再執行下列 guard：
+
+1. 使用最終輸出的 integer HitObjects、float TimingPoints 與 denormalized SliderVelocities，依基準 Quaver.API 的 `Sort()`／`GetCommonBpm()`／`NormalizeSVs()` 順序，在 **clone** 上重放轉換。`scroll: null` 也要重放，因為空 SV list 仍會依各 timing point 與 common BPM 產生 normalized state。
+2. Common BPM 不是 emitter 自選 `Lref`，也不能改成容錯的平均 BPM。Rust mirror 必須複刻指定 API 版本的整數 duration、從最後 object（含 Hold end）向前累計、同值時的 insertion／stable ordering，以及 float casts；每次 C# `float` binary operation 都用明確 `f32` 捨入，不能在 `f64` 算完後才降一次。
+3. 重放結果的 `InitialScrollVelocity`、所有 normalized SliderVelocity multipliers 與暫存的有效 multiplier 必須 finite 且 `> 0`。Infinity、NaN、正／負零或負值均回 `E_TARGET_NUMERIC_RANGE`，不得發出部分 `.qua`。
+4. Guard 只用來驗證 target runtime 可表示性；**輸出仍是 5.2 的 denormalized model，不得把 clone 的 normalized list 寫回檔案**。官方 `WithNormalizedSVs()` interop adapter 是此 profile 的必要相容性測試 oracle，Rust mirror 必須逐 bit 再現其 `f32` states。
+5. 驗收分成兩層：降 float 前的 exact Rational event MUST 等於 `m * Lcur / Lref`；降 float 後則與官方逐步運算 replay 的 bits 比較。不得直接要求理想核心 `V(t)` 與 float runtime state 精確相等，也不另用不明確 tolerance 取代這套 replay。
+
+### 5.4 失敗案例與測試
+
+- Derived overflow：普通 finite `Q` 在極端 common-BPM 比例下可形成過大的 normalized multiplier，即使原始 Q 本身合法也必須拒絕。
+- Derived underflow：同理，極小比例可把 positive Q 變成 zero，不能讓核心正速在 runtime 變停頓。
+- 兩者都要覆蓋 `InitialScrollVelocity` 與中段 SV、有明確 ScrollMap 和 `scroll: null`、common-BPM tie，以及只改最後 Hold end 因而改變 base BPM 的案例。
 
 ## 6. OverKey lowering
 
@@ -218,7 +268,7 @@ OverKey 基準版本為本地 `../OverKey` commit `3b59bf2a1a6e9bb73c93573b13211
 因此 `overkey-osu-v1` 的 lowering 順序為：
 
 1. 要求 key count 4–7，無 Mine。
-2. 若 `scroll` 為明確 ScrollMap，除非其語義已證明等於 OverKey 原生行為且測試覆蓋，否則預設 `UnsupportedScroll`；允許 `DropScroll` 時才可在 warning 後輸出。
+2. v1 只對 `scroll: null` 提供 lossless emit。**任何 `Some(ScrollMap)`，包括空 points、常數 1 或 reference 恰等於第一個 tempo，都回報 `E_TARGET_SCROLL`**；不由各實作猜測是否等價。Caller 明確允許 `DropScroll` 時才改按 `scroll: null` 輸出，產生 `W_DROP_SCROLL` 與完整 loss record。
 3. 以 osu emitter 產生 v14，但套用 OverKey metadata／time／control-point profile。
 4. 將輸出重新餵給 OverKey 的 parser（整合測試可透過窄小的 C++ test adapter），逐物件比對 key count、lane、start、end 與主音訊路徑。
 
@@ -226,12 +276,29 @@ OverKey 目前主要依 note 的絕對毫秒遊玩；這不應被倒推成「所
 
 ## 7. 輸出封裝、安全與錯誤
 
-- `.bmir` media path 使用已驗證的 POSIX-style 相對路徑；emitter 將 asset 目標檔名扁平化為其最後一個 segment，並在 target 文件中改用該檔名。`Emission.assets` 明確記錄 `(source AssetRef, output relative path)` copy plan，CLI 不自行猜測映射。
-- 不同的音訊／背景來源若扁平化成相同檔名，回報 `E_TARGET_ASSET_COLLISION`，不得覆寫其中一個或讓兩個欄位參照到錯誤資產；同一個 AssetRef 被重複引用則共用一個 copy entry。空 audio 可輸出空 `AudioFilename`。
-- `.osu` 的資產檔名若含 `"`、前導／尾隨 ASCII whitespace，初版直接拒絕；背景以官方 double-quoted event syntax 輸出。不可把未驗證的路徑直接插入 `[General]` 或 `[Events]`。
-- Quaver 的資產路徑與一般文字由 YAML serializer 處理 quoting，不用手動加單引號；osu 的 line-based metadata 已受 core 的 NUL／CR／LF 限制，writer 也不得先用 trim 再改變內容。
-- 單一 chart 的輸出檔由 caller 提供安全 `chart_stem`，或從 metadata 經固定規則產生。stem 不得為空、`.`、`..`，不得含 path separator、控制字元或平台保留名；既存輸出檔是否覆寫由 CLI flag 決定。
-- 所有 encoder 先在記憶體產生完整 `OutputFile[]` 與 asset copy plan；有 error 時不得留下半份 `.osu` 或 `.qua`。CLI 對既存檔使用同目錄 temporary file + atomic rename，不在 library 暗中覆寫。
+### 7.1 OutputPath、chart stem 與資產映射
+
+- 初版 `OutputPath` 是 bundle root 下的**單一檔名**，不是任意相對路徑。必須是 1–240 UTF-8 bytes，不得為 `.`／`..`，不得含 control character、path separator、`,` 或 Windows reserved characters `< > : " / \ | ? *`；不得有前導／尾隨 ASCII dot／space，case-insensitive 的主要檔名（第一個 dot 前）也不得為 `CON`、`PRN`、`AUX`、`NUL`、`CONIN$`、`CONOUT$`，或 `COM`／`LPT` 後接一個 ASCII digit `1`–`9` 或 superscript digit `¹`／`²`／`³`（U+00B9／U+00B2／U+00B3）。這份 denylist 涵蓋 Microsoft naming guide 的裝置名，並額外明確納入主控台 `CONIN$`／`CONOUT$`；超出 target 能力的來源名稱直接報錯，不自動改名。
+- Chart 輸出為 `<chart_stem>.osu` 或 `<chart_stem>.qua`，stem 另外限制最多 120 UTF-8 bytes。Caller 顯式提供的 stem 必須符合上述單一檔名規則（只是尚未加 target 副檔名），且不得讓加長後的 OutputPath 無效。
+- `chart_stem: None` 的固定算法依序取一般 `artist`、`title`、`difficulty`（不使用 `*_unicode`）：每個 Unicode scalar 中僅 ASCII alphanumeric、`-`、`_` 原樣保留，其他全部換成 `_`；各欄位把連續 `_` collapse 為一個並 trim 頭尾 `_`。丟棄空欄位，以單一 `-` 連接其餘欄位，再對整體做一次連續 `_` collapse、trim 頭尾 `_`、取前 120 個 ASCII bytes 並 trim 尾端 `-_`。若結果為空，使用 `chart`；若結果是上述 Windows device name，前面加 `_`。此算法不需要 Unicode normalization，輸出必為安全 ASCII，且同一份 metadata 永遠得到相同結果。
+- `.bmir` media path 使用已驗證的 POSIX-style 相對路徑。Emitter 將 asset 目標檔名扁平化為最後一個 segment，要求該 segment 成為合法 OutputPath，並在 target 文件中改用這個扁平檔名。`Emission.assets` 記錄 `(source AssetRef, OutputPath)` copy plan，CLI 不自行猜測映射。空 audio／background 沒有 copy entry，target 檔名欄位使用其各自的空／預設表示。
+
+### 7.2 文字、碰撞與 deterministic plan
+
+- Quaver 的資產路徑與一般文字由 YAML serializer 處理 quoting，不用手動加單引號。Osu 的**所有** line-based metadata 欄位（包括 `TitleUnicode`、`ArtistUnicode`、`Source`、tags）已由 core 全面排除 Unicode control characters，包含 NUL／CR／LF；writer 逐欄再驗證且不 trim／跳脫成另一個值。背景使用官方 double-quoted event syntax，資產檔名的逗號與引號限制也由 7.1 統一處理。
+- 同一個 AssetRef 被音訊與背景重複引用時共用一個 copy entry。除此之外，所有 `Emission.files` 與 `Emission.assets` 的 OutputPath **放在同一個唯一性 namespace** 檢查：不同資產同名回報 `E_TARGET_ASSET_COLLISION`；chart file 對 asset、或任何其他跨類別碰撞回報 `E_TARGET_OUTPUT_COLLISION`，diagnostics 必須指出雙方來源。即使輸出是 `chart.osu`、音訊來源是 `samples/chart.osu`，也必須失敗，不能讓複製音訊覆寫成品。
+- Files 依 OutputPath 原始 UTF-8 bytes 遞增；assets 依 `(OutputPath bytes, source.path UTF-8 bytes, sha256 presence, sha256 bytes)` 遞增（presence 為 `None < Some`）。每個 LossRecord 的 ObjectIds 依數值遞增，locations 依下述 `LocationKey` 遞增；`LoweringReport.losses` 依 category declaration order（v1：`DropMines < DropScroll`）排列，每類至多一筆。
+- `LocationKey` 的總排序 tuple 為 `(object_id, time_us, lane, json_path, output_path)`；各欄位先比 `None < Some`，其中有值時分別依 u64 數值、i64 數值、u32 數值、UTF-8 bytes、OutputPath UTF-8 bytes 比較。`Diagnostic.related` 依 LocationKey 遞增，完全相同的 related entries MUST deduplicate。
+- 每個 diagnostics collection 使用 `DiagnosticKey = (severity rank, source, code, primary LocationKey, related LocationKey vector, message UTF-8 bytes)` 遞增。Severity 為 `Error < Warning < Info`；source 為 `Core < Codec < Target < Pass < Cli`，有 TargetId／PassId 時再比其 UTF-8 bytes；code 比其穩定 serialized code 的 ASCII bytes，primary location 以 `None` 為最小，related vector 做 lexicographic comparison。Message 是最後 tie-breaker，仍不參與語義分支。完全相同的 diagnostics（含 message 與整個 related vector）MUST deduplicate；implementations 不得以原始 array traversal order 當排序依據。
+- CLI 在實際檔案系統另做 case-insensitive／Unicode／existing-path 衝突 preflight，library 的 byte-level 規則不用來假裝不同作業系統完全同義。
+
+### 7.3 Library 與 CLI 的輸出保證
+
+- 所有 encoder 先在記憶體產生完整 `OutputFile[]`、asset copy plan 與 report；任何 error 都不回傳 partial `Emission`，library 不讀寫來源資產或輸出目錄。
+- CLI 的 `-o DIR` 初版是**建立一個全新 bundle directory**，不是散寫進既存資料夾。若 DIR 已存在即失敗，不提供隱含 `--force`。
+- CLI 先完成 source 安全檢查與所有 destination preflight，在 DIR 的同層建立唯一 staging directory（保證同一 filesystem），於其中關閉並驗證全部 chart bytes 與資產副本。Source resolution 不得因 symlink 離開 bundle root，source checksum 存在時必須驗證。
+- 全部成功後才以 platform 的 **atomic, no-replace directory publish** 將 staging 一次 rename 成 DIR；若平台沒有可用的 no-replace directory primitive，CLI 必須拒絕承諾這個模式而非先建立 partial DIR。Rename 失敗或競爭者先建立 DIR 時，不得修改既有內容。
+- Publish 前失敗可 best-effort 刪除 staging，但不能產生任何最終 DIR；process crash 最多留下隱藏 staging，不會留下半份最終 bundle。此契約是整包 atomic visibility，不是宣稱多個獨立 rename 可以 rollback，也不額外保證未 fsync 情況下的斷電持久性。
 
 ## 8. 能力依據與非目標
 
@@ -241,7 +308,7 @@ OverKey 目前主要依 note 的絕對毫秒遊玩；這不應被倒推成「所
   <https://osu.ppy.sh/wiki/en/Client/File_formats/osu_%28file_format%29>
 - osu `37ff560c926c028de4ebc47930d70629a49f2841` 的 `ManiaRuleset`／`ManiaBeatmapConverter`：single-stage key counts、轉換與 dual 邏輯。
   <https://github.com/ppy/osu/tree/37ff560c926c028de4ebc47930d70629a49f2841/osu.Game.Rulesets.Mania>
-- Quaver.API `da97eba4b4ab566a4234b6c81aa2d39613dc1d6d` 的 `GameMode`、`TimeSignature`、`ModeHelper`、`Qua`、`HitObjectInfo`、`TimingPointInfo`、`SliderVelocityInfo`：1–10、scratch flag、Mine、3／4 meter、integer hit-object time、float control time、normalized SV 與 validation。
+- Quaver.API `da97eba4b4ab566a4234b6c81aa2d39613dc1d6d` 的 `GameMode`、`TimeSignature`、`ModeHelper`、`Qua`、`HitObjectInfo`、`TimingPointInfo`、`SliderVelocityInfo`：1–10、scratch flag、Mine、3／4 meter、integer hit-object time、float control time、normalized／denormalized SV 轉換與 validation。
   <https://github.com/Quaver/Quaver.API/tree/da97eba4b4ab566a4234b6c81aa2d39613dc1d6d/Quaver.API>
 - 本地 OverKey `3b59bf2a1a6e9bb73c93573b13211e0d81a948c4` 的 `include/map.h`、`src/map.cpp`、`include/play.h`／`src/play.cpp`。
 

@@ -56,7 +56,7 @@ Musical frontend（beat / measure / tempo segment）
 - major 不同，或 minor 高於讀取器支援版本時 MUST 回報 `UnsupportedVersion`。
 - 同一 minor 內只能新增不破壞舊語義的可選 extension。改變時間、排序、物件語義或必要欄位 MUST 提升 major。
 - 未知 core 欄位、未知 `kind.type`、重複 JSON object key、非法 UTF-8 與尾隨的第二個 JSON 值皆為錯誤；不可猜測或使用最後一個值蓋掉先前者。
-- extension 放在 `extensions` map，key 採 `<namespace>:<name>`，例如 `quaver:editor-layer`。未知 extension 可在 BMIR 讀寫 round-trip 中原樣保留，但其語義不屬於 core。
+- extension 放在 `extensions` map，key 採 `<namespace>:<name>`，例如 `quaver:editor-layer`。未知 extension 可在 BMIR 讀寫 round-trip 中保留完整 JSON value，但其語義不屬於 core。Extension 內的 JSON number 以通過 JSON grammar 驗證的原始 token 保存，支援任意精度與指數，不得先丟進 `f64`；extension object 同樣禁止 duplicate keys。Canonical writer 可重排 object keys 與統一 string escaping，但 MUST 保留 number token、array 順序與所有 value。
 
 這裡選 JSON 而非 RON／YAML，是為了讓非 Rust 前端能有成熟 parser，並避免 YAML 的隱含型別。`.bmir` 不是把 `.qua` 換副檔名；其 JSON schema、單位與版本規則獨立定義。
 
@@ -68,7 +68,7 @@ Musical frontend（beat / measure / tempo segment）
 - `KeyCount`、`Lane`、`meter` 使用 JSON integer，分別限制在 `1..=u32::MAX`、`0..=u32::MAX`、`1..=u16::MAX`。
 - 不接受指數、小數、NaN、Infinity 或 JSON number 形式的 64／128 位元值，避免其他語言先經 IEEE-754 造成精度損失。
 - Rational 必須約分，分母必須為正，零 MUST 表示成 `0/1`。需要正值或還需排除零的欄位使用 `PositiveRational`／`NonNegativeRational`。
-- 算術溢位 MUST 回錯，不得 saturate、wrap 或自動轉成浮點。
+- 算術溢位 MUST 回錯，不得 saturate、wrap 或自動轉成浮點。**是否溢位依最終 canonical Rational 判定，而不是依乘除順序中的暫時乘積判定。** 規格中的有理數公式以 arbitrary-precision integer 中間值（或等價的完整 cross-cancellation）數學上精確地計算與約分；最後約分的 numerator／denominator 可表示於 i128 時 MUST 成功，即使中間乘積超過 i128。最終結果超出 i128 才回 overflow、E_BMIR_NUMERIC_RANGE 或對應 target numeric error。不得讓 `a*b/c` 與 `a*(b/c)` 因 machine integer 中間差異而一成一敗。
 
 時間在 JSON 中使用字串，是跨 JavaScript 等語言時的精度要求，不是可在欄位中自由附單位的語法；`"1ms"` 不合法。
 
@@ -116,12 +116,12 @@ Chart
 
 | 欄位 | 型別 | 備註 |
 |---|---|---|
-| `title`, `artist`, `creator`, `difficulty` | UTF-8 string | 必要欄位，可為空字串；不得含 NUL／CR／LF |
+| `title`, `artist`, `creator`, `difficulty` | UTF-8 string | 必要欄位，可為空字串 |
 | `title_unicode`, `artist_unicode` | optional string | osu 原生／羅馬字欄位的無損來源 |
 | `source` | string | 預設空字串 |
 | `tags` | string set | 每個 tag 非空且不含空白；由後端以空格連接 |
 
-文字不會由 core 自動 Unicode normalize，因為那會改變使用者 metadata。比較與 canonical map 排序使用原始 UTF-8 bytes。
+**所有 metadata 文字欄位（含 optional value 與每個 tag）均不得含 Unicode control character**，包括 NUL、CR、LF；tag 另受上述非空與無 Unicode whitespace 限制。這是跨 line-based target 的共同核心限制，不是只保護 `title` 等四個欄位。文字不會由 core 自動 Unicode normalize，因為那會改變使用者 metadata。比較與 canonical map 排序使用原始 UTF-8 bytes。
 
 `Media`：
 
@@ -227,7 +227,7 @@ v1 驗證限制：
 5. Mine 不佔用 press interval；但同 lane 同時間的 Mine 與 playable object 至少回報核心警告，讓 target 再決定是否接受。
 6. timing 至少一個、時間唯一、beat length 為正、第一點涵蓋所有相關事件。
 7. scroll 時間唯一，引用及倍率合法。
-8. metadata／asset path 合法；每個 tag 非空且不含 Unicode whitespace（osu／Quaver 都以空白分隔 tags）；SHA-256 若存在必須剛好 64 個 lowercase hex 字元。
+8. 所有 metadata 文字欄位均無 Unicode control character，asset path 合法；每個 tag 非空且不含 Unicode whitespace（osu／Quaver 都以空白分隔 tags）；SHA-256 若存在必須剛好 64 個 lowercase hex 字元。
 9. extension key 必須含非空、唯一的 namespace 與 name，使用 `[A-Za-z0-9._-]+:[A-Za-z0-9._-]+`。
 
 Array 在記憶體中的順序不構成語義，validator 不需因「尚未 canonical sort」拒絕讀入；但重複時間／ID 不是排序問題，不可自動 deduplicate。
@@ -247,9 +247,11 @@ quantize、刪減 key 數、降低 LN 為 Tap、去除 SV 等不是「格式化�
 
 ## 7. Diagnostics 與 loss policy
 
-Diagnostic 至少包含 `severity`、穩定的機讀 `code`、`message`、target／pass 名稱，以及可選的 `object_id`、`lane`、`time_us`、`path`。
+Diagnostic 至少包含 `severity`、穩定的機讀 `code`、`message`、區分 core／codec／target／pass／CLI 的 `source`，以及可選 primary location 與 related locations。Location 可含 `object_id`、`lane`、`time_us`、JSON path 或 output path；collection 與 related locations 的 deterministic 總排序、deduplication 依 `target-lowering.md` 7.2。
 
-預設為 **lossless lowering policy**：只要輸出必須丟棄核心物件或改變核心語義，整個 emit 就失敗且不產生部分檔案。呼叫者可以針對具名 loss category 明確 opt-in，例如 `DropMines`、`DropScroll`、`CollapseShortHold`；允許後仍須產生 warning，列出影響物件。
+預設為 **lossless lowering policy**：只要輸出必須丟棄核心物件或改變核心語義，整個 emit 就失敗且不產生部分檔案。BMIR v1 emitter 只有兩個具名 loss category：`DropMines` 與 `DropScroll`，且只在該 target 原本不支援對應核心語義時生效；允許後仍須產生 warning，並在 lowering report 列出完整 ObjectId 或 scroll locations。
+
+**v1 沒有 `CollapseShortHold` 或其他 Hold→Tap emitter loss。** 量化後 `end_ms == start_ms` 一律是 target error，不存在可把此錯誤覆寫成降級的 policy。前端若確實要改變 Hold 種類，必須在未來另設有獨立語義規格的 Chart 轉換，而非假借格式化完成。
 
 下列情況即使 opt-in 也不能隱藏：
 
