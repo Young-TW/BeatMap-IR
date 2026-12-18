@@ -291,7 +291,7 @@ BMIR + target options
 
 這能讓 OverKey 重用 osu 的 format model，也讓 target parser round-trip 能直接獨立測 format model，不必把 BMIR 重新反推 beat。
 
-Quaver 在形成完整 `QuaDocument` 後還要執行 `target-lowering.md` 5.3 的 runtime guard：於 document clone 上按官方 `Sort()`、`GetCommonBpm()`、`NormalizeSVs()` 重放逐步 `f32` 運算，檢查 common-BPM integer-duration 演算法、initial／normalized／暫存 multiplier 都 finite 且大於零。失敗回 `E_TARGET_NUMERIC_RANGE`；成功仍序列化原 denormalized document，不能把 normalized clone 當成輸出。此 mirror 是 `bmir-quaver` 的 target-specific implementation，不塞進共享 `effective_scroll()` 污染 osu／OverKey。
+Quaver 在形成完整 `QuaDocument` 後還要執行 `target-lowering.md` 5.3 的 runtime guard：於 document clone 上先 Sort，再以獨立 mixed-precision helper 複刻 `GetCommonBpm()` 的 f64 subtraction／向零截斷 int duration／reverse insertion tie，接著才執行逐步 `f32` 的 `NormalizeSVs()` multiplier mirror。不可把整條管線寫成全程 f32。Guard 檢查 common BPM、initial／normalized／暫存 multiplier 都 finite 且大於零；失敗回 `E_TARGET_NUMERIC_RANGE`，成功仍序列化原 denormalized document。公開官方 adapter 只能比較 `GetCommonBpm()` 與 normalized clone 終態；若 mirror 的暫存 transitions 也要 bit oracle，另建 pinned-source instrumented trace harness。此 mirror 是 `bmir-quaver` 的 target-specific implementation，不塞進共享 `effective_scroll()` 污染 osu／OverKey。
 
 ## 6. Transform passes
 
@@ -371,7 +371,8 @@ Property tests 優先以生成的語義合法小型圖為主；任意 bytes fuzz
 - Object／preview 的 `i32::MAX`、`i32::MAX + 1` ms 邊界與對應 µs tie；控制點的小數毫秒保留、float 上限，以及長時間軸下的 f32 控制點撞值／順序錯誤檢查。
 - 單一與多個 BPM、meter 改變、同時 tempo＋scroll、scroll initial、無 scroll 與明確等速 scroll。Osu 同刻 uninherited→inherited 行序與解碼後有效值各有 golden；另有 meter-only timing point 前後同為非 1 SV 的案例，證明第二個 timing point 的 inherited SV 未被省略、decoder reset 後仍維持正確速度。
 - Quaver／osu 只改 `Lref` 會改變補償倍率；同比例縮放 `Lref` 與全部 `m` 保持 Q／SV；降 float 前的 exact event 符合核心公式。中間乘積超界但約分後合法的 Q／SV 必須成功。
-- Quaver 以官方 `WithNormalizedSVs()` interop 逐 bit 對照 Rust mirror 的 `f32` states。Derived overflow／underflow、`scroll: null` 與明確 ScrollMap、initial 與中段 multiplier、common-BPM tie，以及只改最後 Hold end 改變 base BPM 的案例均須覆蓋；guard 失敗沒有 partial `.qua`，成功時仍輸出 denormalized SliderVelocities。
+- Quaver 先經 `Qua.Parse()`／Sort，再逐 bit 對照 `GetCommonBpm()` 與 `WithNormalizedSVs()` 的公開終態。Derived overflow／underflow、`scroll: null` 與明確 ScrollMap、initial 與中段 multiplier、common-BPM tie，以及只改最後 Hold end 改變 base BPM 的案例均須覆蓋；guard 失敗沒有 partial `.qua`，成功時仍輸出 denormalized SliderVelocities。暫存 transitions 另以 pinned-source instrumented trace harness 比較，不能要求未修改的公開 API 回傳區域變數。
+- Common-BPM 必要 golden 使用 `0 ms/A`、`0.1 ms/A`、`8_388_608 ms/B`、最後物件 `16_777_215 ms`，確認 f64→int 算法讓 A／B duration 同為 `8_388_607` 並由 reverse insertion tie 選 B，且 f32-subtraction 錯誤實作會被抓到。另有 timing points 在最後物件之後的案例，確認其不貢獻 duration、卻仍參與 Normalize 及 guard。
 - 需要的資產 flatten mapping、asset↔asset 與 chart↔asset 同名衝突、path traversal／symlink escape／逗號／引號拒絕、重複 AssetRef dedup。
 - `chart_stem: None` 的 ASCII sanitization、空 metadata fallback、120-byte truncation、完整 Windows device names（含 `CONIN$`、`CONOUT$`、COM／LPT superscript digits），以及顯式 stem／資產 basename 驗證；OD／HP 的 0、10、超界、非 0.1 步進與固定一位小數輸出。
 - 相同輸出連續 emit 兩次 byte-identical，files／assets／loss records／diagnostics 順序也一致。另將 objects／timing／scroll arrays 以不同合法排列輸入，確認 canonical bytes、loss related locations、diagnostic primary／related locations 與 collections 都依 7.2 總排序而非輸入順序；完全相同的 related entries／diagnostics 均 deduplicate。
@@ -379,7 +380,7 @@ Property tests 優先以生成的語義合法小型圖為主；任意 bytes fuzz
 ### 8.3 獨立相容性驗證
 
 - `.osu`：以獨立 parser 或 osu decoder 讀回，不只比對自己的 struct；建立人工審核的小型 expected files。
-- `.qua`：以獨立 YAML parser 做語法測試，Quaver.API interop test runner 確認 enum／game validation，並對輸出的 denormalized map 呼叫 `WithNormalizedSVs()`，逐 bit 比較 common BPM、initial、normalized 與暫存 multiplier states；同時確認原輸出仍是 `BPMDoesNotAffectScrollVelocity: false` 的 denormalized model。
+- `.qua`：以獨立 YAML parser 做語法測試。Quaver.API adapter 以 `Qua.Parse(output_bytes)` 取得已 Sort、已 validation 的 denormalized map（或直接模型則先明確 Sort），保存 `GetCommonBpm()` 後呼叫 `WithNormalizedSVs()`，逐 bit 比較 common BPM、最終 initial 與完整 normalized SliderVelocities。公開 API 不宣稱能觀測暫存 states；若執行暫存 trace 測試，另以同一 pinned source 加 instrumentation 的 harness 執行並比較 transition trace。兩條路徑都確認原 parsed document／輸出 bytes 仍是 `BPMDoesNotAffectScrollVelocity: false` 的 denormalized model。
 - OverKey：維持最小 C++ adapter 呼叫其 `loadBeatmap`，驗證長押、5K／6K、chord 與 metadata；不得依賴其目前對非法資料 clamp 的行為來掩蓋 bug。
 - Real-game smoke checklist 保存 backend version、profile 與測試結果；其結果與自動 golden tests 分開，不把人工通過混成 CI 綠燈。
 
@@ -391,7 +392,7 @@ Property tests 優先以生成的語義合法小型圖為主；任意 bytes fuzz
 2. 每個 head／tail 恰好等於規定的 `time_us_to_ms`。
 3. 物件種類與數量一致，除非明確允許的 loss 有完整 ObjectId report。
 4. 成功輸出沒有 target validation error；失敗沒有 partial output。
-5. 明確 ScrollMap 在降 float 前的每個事件精確等於 `m * Lcur / Lref`；輸出後則依 target 規格解析控制點，osu 驗證解碼後有效 SV，Quaver 與官方 `WithNormalizedSVs()` 逐步 `f32` replay 比較。不得以理想 Rational 與 runtime float 直接精確相等作為錯誤的驗收條件。
+5. 明確 ScrollMap 在降 float 前的每個事件精確等於 `m * Lcur / Lref`；輸出後則依 target 規格解析控制點，osu 驗證解碼後有效 SV，Quaver 比較 mixed-precision base BPM、f32 normalize 公開終態及可用的 instrumented transition trace。不得以理想 Rational 與 runtime float 直接精確相等作為錯誤的驗收條件。
 
 ## 9. 建議實作順序
 
@@ -399,7 +400,7 @@ Property tests 優先以生成的語義合法小型圖為主；任意 bytes fuzz
 2. **`.bmir` v1**：JSON grammar、canonical codec、schema、fixtures、property tests。
 3. **Target 基礎**：diagnostics、loss policy、quantization、target trait、CLI validate／inspect。
 4. **osu!mania**：完整格式 lowering 與 lane／time／tempo／scroll tests。
-5. **Quaver**：YAML interop、keys 1–10、Mine、BPM-compensated denormalized SV、common-BPM／runtime-normalization mirror 與 meter 限制。
+5. **Quaver**：YAML interop、keys 1–10、Mine、BPM-compensated denormalized SV、common-BPM f64→int mirror、逐步 f32 runtime normalization、公開終態／instrumented trace 驗證與 meter 限制。
 6. **OverKey**：compatibility profile、本地 parser adapter 與 4K–7K integration tests。
 7. **Transforms 與 compile CLI**：mirror、完整 lane remap、extension policy、explicit loss、資產 copy plan、staging directory＋no-replace atomic publish。
 8. 最後才排入 `.osu`／`.qua` importer、DSL／音樂拍點 resolver 或更多 targets。Importer 的未知欄位 preservation 是另一項設計工作，不應拖慢第一條可驗證的 `DSL -> BMIR -> targets` 路徑。

@@ -244,17 +244,48 @@ SliderVelocities:
 
 直接欄位是 finite `f32` 仍不足夠：Quaver 會依 **common BPM** 將 denormalized map normalize，乘上 `currentBpm / baseBpm` 時，派生值仍可能 overflow 成 infinity 或 underflow 成零。因此 Quaver emitter 在完成整份 target model 後，必須再執行下列 guard：
 
-1. 使用最終輸出的 integer HitObjects、float TimingPoints 與 denormalized SliderVelocities，依基準 Quaver.API 的 `Sort()`／`GetCommonBpm()`／`NormalizeSVs()` 順序，在 **clone** 上重放轉換。`scroll: null` 也要重放，因為空 SV list 仍會依各 timing point 與 common BPM 產生 normalized state。
-2. Common BPM 不是 emitter 自選 `Lref`，也不能改成容錯的平均 BPM。Rust mirror 必須複刻指定 API 版本的整數 duration、從最後 object（含 Hold end）向前累計、同值時的 insertion／stable ordering，以及 float casts；每次 C# `float` binary operation 都用明確 `f32` 捨入，不能在 `f64` 算完後才降一次。
-3. 重放結果的 `InitialScrollVelocity`、所有 normalized SliderVelocity multipliers 與暫存的有效 multiplier 必須 finite 且 `> 0`。Infinity、NaN、正／負零或負值均回 `E_TARGET_NUMERIC_RANGE`，不得發出部分 `.qua`。
-4. Guard 只用來驗證 target runtime 可表示性；**輸出仍是 5.2 的 denormalized model，不得把 clone 的 normalized list 寫回檔案**。官方 `WithNormalizedSVs()` interop adapter 是此 profile 的必要相容性測試 oracle，Rust mirror 必須逐 bit 再現其 `f32` states。
-5. 驗收分成兩層：降 float 前的 exact Rational event MUST 等於 `m * Lcur / Lref`；降 float 後則與官方逐步運算 replay 的 bits 比較。不得直接要求理想核心 `V(t)` 與 float runtime state 精確相等，也不另用不明確 tolerance 取代這套 replay。
+1. 使用最終輸出的 integer HitObjects、float TimingPoints 與 denormalized SliderVelocities，依基準 Quaver.API 的 `Sort()`／`GetCommonBpm()`／`NormalizeSVs()` 順序，在 **clone** 上重放轉換。`scroll: null` 也要重放，因為空 SV list 仍會依各 timing point 與 common BPM 產生 normalized state。`WithNormalizedSVs()` 本身不會 Sort，因此 Rust mirror 及官方測試 adapter 都不能省略前置排序／Parse 程序。
+2. Common BPM 不是 emitter 自選 `Lref`，也不能改成容錯的平均 BPM；它與 Normalize multiplier 的 f32 運算是兩個不同精度 domain。Rust mirror 必須逐句複刻固定版的下列混合精度算法，其中 `Bpm` 與 `StartTime` 已是最終輸出的 `f32`，但 `lastTime` 是 **f64**、duration 是 C# **int**：
+
+   ```text
+   lastTime: f64 = max(HitObject.EndTime if Hold else HitObject.StartTime)
+   durations = empty ordered duration table   // key = exact f32 Bpm value
+   insertionIndex = 0
+
+   for i from TimingPoints.len - 1 down to 0:  // points 已 Sort
+       pointTime: f64 = f64(TimingPoints[i].StartTime)  // f32 -> f64 才相減
+       if pointTime > lastTime:
+           continue                                    // 不貢獻 duration，也不更新 lastTime
+
+       subtractFrom: f64 = if i == 0 { 0.0 } else { pointTime }
+       duration: i32 = truncate_toward_zero(lastTime - subtractFrom)
+       lastTime = pointTime
+
+       if Bpm is not already a durations key:
+           record its current insertionIndex and increment insertionIndex
+       durations[Bpm].total_i32 += duration              // 同 BPM 累加、保留首次 insertion
+
+   if durations is empty:
+       baseBpm = TimingPoints[0].Bpm
+   else:
+       baseBpm = entry with greatest total_i32;
+                 ties choose lowest insertionIndex       // reverse traversal 中最早遇到的 BPM
+   ```
+
+   HitObject 最大時間包含 Hold end。官方 `(int)(lastTime - point.StartTime)` 是 f64 相減後向零截斷，**不是 f32 相減或四捨五入**。被最後物件排除於 duration 的後段 timing points，仍完整參與後續 `NormalizeSVs()`，不得從 target model 刪除。
+3. 只有 `NormalizeSVs()` 的 multiplier 計算採逐步 `f32`：例如 `currentBpm / baseBpm` 先做一次 f32 division，再與 multiplier 做一次 f32 multiplication，不能在 f64 算完整式後只降一次。重放結果的 `InitialScrollVelocity`、所有 normalized SliderVelocity multipliers 與暫存的有效 multiplier 必須 finite 且 `> 0`。Infinity、NaN、正／負零或負值均回 `E_TARGET_NUMERIC_RANGE`，不得發出部分 `.qua`。
+4. Guard 只用來驗證 target runtime 可表示性；**輸出仍是 5.2 的 denormalized model，不得把 clone 的 normalized list 寫回檔案**。
+5. 官方 interop adapter 先用 `Qua.Parse(output_bytes)` 讀入（其 `AfterLoad()` 會 Sort），或對等價模型明確呼叫 `Sort()`，再保存 `parsed.GetCommonBpm()`，最後把 `WithNormalizedSVs()` 的回傳 clone 與 Rust mirror 逐 bit 比較。未 instrument 的公開 API 只能作為 common BPM、最終 `InitialScrollVelocity` 與最終 normalized SliderVelocities 的 oracle；原 parsed denormalized document 與輸出 bytes 仍不能被改寫。
+6. 區域變數 `currentSvMultiplier`、`currentAdjustedSvMultiplier`、`currentSvStartTime`、各次 `multiplier`／`multiplierToo` 不可由公開回傳值觀測。若要比較這些暫存 transition 的 bits，必須另建使用同一 pinned source 的 **instrumented NormalizeSVs trace harness**，逐步輸出 trace 後比較；不得宣稱單靠 `WithNormalizedSVs()` 就可以驗證暫存 states。
+7. 驗收分成兩層：降 float 前的 exact Rational event MUST 等於 `m * Lcur / Lref`；降 float 後則以上述公開終態 oracle 及可選 instrumented trace 比較。不得直接要求理想核心 `V(t)` 與 float runtime state 精確相等，也不另用不明確 tolerance 取代這套 replay。
 
 ### 5.4 失敗案例與測試
 
 - Derived overflow：普通 finite `Q` 在極端 common-BPM 比例下可形成過大的 normalized multiplier，即使原始 Q 本身合法也必須拒絕。
 - Derived underflow：同理，極小比例可把 positive Q 變成 zero，不能讓核心正速在 runtime 變停頓。
 - 兩者都要覆蓋 `InitialScrollVelocity` 與中段 SV、有明確 ScrollMap 和 `scroll: null`、common-BPM tie，以及只改最後 Hold end 因而改變 base BPM 的案例。
+- 必要 mixed-precision golden：TimingPoints 依序為 `0 ms / BPM=A`、`0.1 ms / BPM=A`、`8_388_608 ms / BPM=B`，最後 HitObject 在 `16_777_215 ms`。官方 f64 計算得到 A／B duration 均為 `8_388_607`，依 reverse insertion tie 選 **B**；誤用 f32 相減會把 A 算成 `8_388_608`。除了比較選出的 base，還需以極端 finite A／B 接上 Normalize，證明錯誤 base 不會誤放行或誤拒。
+- 必要 control-flow golden：部分 timing points 位於最後 HitObject 之後時，`GetCommonBpm()` 跳過其 duration，`NormalizeSVs()` 卻仍處理這些點及相關 SV；測試同時比較 base 與完整終態，不可從輸出刪點。
 
 ## 6. OverKey lowering
 
