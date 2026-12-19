@@ -1,0 +1,65 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "Display Title",
+    "title_unicode": "表示タイトル",
+    "artist": "ASCII Artist",
+    "artist_unicode": "藝術家",
+    "creator": "Metadata Mapper",
+    "difficulty": "4K Metadata",
+    "source": "OverKey compatibility audit",
+    "tags": ["metadata", "overkey"]
+  },
+  "key_count": 4,
+  "media": {
+    "audio": {
+      "path": "music/mix/song.ogg",
+      "sha256": null
+    },
+    "background": {
+      "path": "images/bg/cover.jpg",
+      "sha256": null
+    },
+    "preview_time_us": "4250000"
+  },
+  "timing": [
+    {
+      "at_us": "0",
+      "beat_length_us": "500000/1",
+      "meter": 4
+    }
+  ],
+  "scroll": null,
+  "objects": [
+    {
+      "id": "1",
+      "lane": 0,
+      "kind": { "type": "tap", "at_us": "0" },
+      "extensions": {}
+    },
+    {
+      "id": "2",
+      "lane": 1,
+      "kind": { "type": "tap", "at_us": "0" },
+      "extensions": {}
+    },
+    {
+      "id": "3",
+      "lane": 2,
+      "kind": {
+        "type": "hold",
+        "start_us": "500000",
+        "end_us": "1500000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "4",
+      "lane": 3,
+      "kind": { "type": "tap", "at_us": "500000" },
+      "extensions": {}
+    }
+  ],
+  "extensions": {}
+}

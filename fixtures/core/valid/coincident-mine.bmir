@@ -1,0 +1,33 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "Coincident mine warning",
+    "artist": "BMIR",
+    "creator": "fixture",
+    "difficulty": "core warning",
+    "source": "A coincident mine is not a core structural error",
+    "tags": ["warning", "mine"]
+  },
+  "key_count": 1,
+  "media": {},
+  "timing": [
+    { "at_us": "0", "beat_length_us": "500000/1", "meter": 4 }
+  ],
+  "scroll": null,
+  "objects": [
+    {
+      "id": "1",
+      "lane": 0,
+      "kind": { "type": "tap", "at_us": "0" },
+      "extensions": {}
+    },
+    {
+      "id": "2",
+      "lane": 0,
+      "kind": { "type": "mine", "at_us": "0" },
+      "extensions": {}
+    }
+  ],
+  "extensions": {}
+}

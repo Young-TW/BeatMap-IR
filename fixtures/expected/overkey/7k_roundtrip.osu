@@ -1,0 +1,33 @@
+osu file format v14
+
+[General]
+AudioFilename: audio.ogg
+PreviewTime: -1
+Mode: 3
+
+[Metadata]
+Title:Seven Key Roundtrip
+TitleUnicode:Seven Key Roundtrip
+Artist:BMIR Tests
+ArtistUnicode:BMIR Tests
+Creator:Compatibility Fixture
+Version:7K
+Source:OverKey fb73e7e compatibility
+Tags:7k overkey
+
+[Difficulty]
+HPDrainRate:5.0
+CircleSize:7
+OverallDifficulty:5.0
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+36,192,500,1,0,0:0:0:0:
+109,192,500,1,0,0:0:0:0:
+182,192,500,1,0,0:0:0:0:
+256,192,1000,128,0,1800:0:0:0:0:
+329,192,1000,1,0,0:0:0:0:
+402,192,1000,1,0,0:0:0:0:
+475,192,1000,1,0,0:0:0:0:

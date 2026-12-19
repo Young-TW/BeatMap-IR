@@ -1,0 +1,70 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "Example",
+    "title_unicode": null,
+    "artist": "Composer",
+    "artist_unicode": null,
+    "creator": "Mapper",
+    "difficulty": "4K Hard",
+    "source": "",
+    "tags": ["bmir", "example"]
+  },
+  "key_count": 4,
+  "media": {
+    "audio": {
+      "path": "audio.ogg",
+      "sha256": null
+    },
+    "background": null,
+    "preview_time_us": "30000000"
+  },
+  "timing": [
+    {
+      "at_us": "0",
+      "beat_length_us": "500000/1",
+      "meter": 4
+    },
+    {
+      "at_us": "60000000",
+      "beat_length_us": "400000/1",
+      "meter": 4
+    }
+  ],
+  "scroll": {
+    "reference_beat_length_us": "500000/1",
+    "initial_multiplier": "1/1",
+    "points": [
+      {
+        "at_us": "60000000",
+        "multiplier": "3/2"
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "1",
+      "lane": 0,
+      "kind": { "type": "tap", "at_us": "0" },
+      "extensions": {}
+    },
+    {
+      "id": "2",
+      "lane": 1,
+      "kind": {
+        "type": "hold",
+        "start_us": "0",
+        "end_us": "1000000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "3",
+      "lane": 3,
+      "kind": { "type": "mine", "at_us": "500000" },
+      "extensions": {}
+    }
+  ],
+  "extensions": {}
+}

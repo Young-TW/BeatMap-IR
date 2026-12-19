@@ -19,7 +19,7 @@ Target capability 不只是 `bool supports_sv`。例如 OverKey 可以解析 `.o
 
 | 能力 | osu!mania `.osu` | Quaver `.qua` | OverKey compatibility |
 |---|---|---|---|
-| 初版 key count | 1–10 single-stage | 1–10，不啟用 scratch | 4–7 |
+| 初版 key count | 1–10 single-stage | 1–10，不啟用 scratch | 4、7（現行實際可遊玩集合） |
 | 超過範圍的 IR | 預設錯誤；日後新增 dual profile | 預設錯誤；不自動加／拆 scratch | 預設錯誤 |
 | Tap / Hold | 原生 | 原生 | 原生，透過 `.osu` |
 | Mine | 無共通語義，預設錯誤 | `Type: Mine` | 預設錯誤 |
@@ -68,6 +68,8 @@ t_ms = floor((t_us + 500) / 1000)
 - osu TimingPoint 的 `time` 接受十進位小數；以 BMIR 的精確 `t_us / 1000` 有理數毫秒開始，最後降至 target 使用的 finite `f64`。
 - Quaver `TimingPointInfo.StartTime`、`SliderVelocityInfo.StartTime` 是 C# `float`，即 `f32`；同樣先保留精確有理數，最後才捨入至 finite `f32`。HitObject 與 SongPreviewTime 仍依 3.1 輸出整數。
 - OverKey compatibility 的音符依 3.1，供編輯器使用的合法 osu 小數 timing 不改寫回整數；OverKey 是否使用該控制資訊仍由其 capability 決定。
+
+降至 binary32／binary64 時，必須從完整的精確分子／分母直接做一次 IEEE-754 round-to-nearest（ties-to-even），涵蓋 normal／subnormal、signed zero 與 overflow 邊界。不可先分別將分子或分母轉成浮點，也不可經由 `f64` 再轉 `f32`，否則雙重捨入可能選到相鄰的錯誤浮點值。
 
 用 target 實際型別 shortest-roundtrip formatting，以 invariant culture `.` 為小數點。降至 `f32` 可能在長歌曲後段失去遠大於 1 µs 的精度，甚至讓不同控制點撞值；因此不能只檢查 BMIR 的 `i64` 時間便假定安全。
 
@@ -289,19 +291,19 @@ SliderVelocities:
 
 ## 6. OverKey lowering
 
-OverKey 基準版本為本地 `../OverKey` commit `3b59bf2a1a6e9bb73c93573b13211e0d81a948c4`：
+OverKey 基準版本為本地 `../OverKey` commit `fb73e7e8690d4943489be9c8c468c13a0c17e730`：
 
-- `BeatmapHeader::isSupported` 僅接受 mania 4K–7K。
-- `.osu` parser 將 x 轉為 0-based column，可表示 tap／hold。
+- `BeatmapHeader::isSupported` 僅接受 mania **4K 與 7K**。雖然低階 `.osu` parser 能映射 5K／6K 欄位，選歌流程會排除它們，GUI／TUI 與按鍵設定也只有 4K／7K profile；因此本專案不把 parser 的寬容行為誤認為可遊玩支援。
+- `.osu` parser 將 x 轉為 0-based column，可表示 tap／hold；Tap 在 `ManiaNote.endTime` 使用 `-1` sentinel，Hold 保存正整數 tail。
 - `.qua` parser 目前依 Mode 字串取 key 數，無法完整承擔本專案的 1–10 Quaver 對應與所有 YAML 語法，所以 OverKey 後端選擇 `.osu`，不直接輸出 `.qua`。
 - 目前遊玩模型 `ManiaNote { column, startTime, endTime }` 沒有 Mine 或 SV 狀態。
 
 因此 `overkey-osu-v1` 的 lowering 順序為：
 
-1. 要求 key count 4–7，無 Mine。
+1. 要求 key count 屬於明確集合 `{4, 7}`，無 Mine。
 2. v1 只對 `scroll: null` 提供 lossless emit。**任何 `Some(ScrollMap)`，包括空 points、常數 1 或 reference 恰等於第一個 tempo，都回報 `E_TARGET_SCROLL`**；不由各實作猜測是否等價。Caller 明確允許 `DropScroll` 時才改按 `scroll: null` 輸出，產生 `W_DROP_SCROLL` 與完整 loss record。
 3. 以 osu emitter 產生 v14，但套用 OverKey metadata／time／control-point profile。
-4. 將輸出重新餵給 OverKey 的 parser（整合測試可透過窄小的 C++ test adapter），逐物件比對 key count、lane、start、end 與主音訊路徑。
+4. 以測試專用、獨立的 Rust compatibility decoder 重放目前 `probeBeatmap`／`loadBeatmap`／`loadBeatmapInfo`.views，逐物件比對 key count、lane、start、end（Tap 的 `-1` sentinel）與主音訊路徑。正式 emitter 不依賴 C++、FFI 或 host filesystem；另行保存對指定 OverKey revision 執行實際 parser／遊戲的 smoke 結果，不把 Rust 模擬測試宣稱成已執行 C++。
 
 OverKey 目前主要依 note 的絕對毫秒遊玩；這不應被倒推成「所有 target 都不需要 timing」。本專案仍輸出合法 TimingPoints，讓同一份檔案可由相容工具編輯，並把 OverKey 對 scroll／控制的缺少支援明確列為 capability 限制。
 
@@ -341,6 +343,6 @@ OverKey 目前主要依 note 的絕對毫秒遊玩；這不應被倒推成「所
   <https://github.com/ppy/osu/tree/37ff560c926c028de4ebc47930d70629a49f2841/osu.Game.Rulesets.Mania>
 - Quaver.API `da97eba4b4ab566a4234b6c81aa2d39613dc1d6d` 的 `GameMode`、`TimeSignature`、`ModeHelper`、`Qua`、`HitObjectInfo`、`TimingPointInfo`、`SliderVelocityInfo`：1–10、scratch flag、Mine、3／4 meter、integer hit-object time、float control time、normalized／denormalized SV 轉換與 validation。
   <https://github.com/Quaver/Quaver.API/tree/da97eba4b4ab566a4234b6c81aa2d39613dc1d6d/Quaver.API>
-- 本地 OverKey `3b59bf2a1a6e9bb73c93573b13211e0d81a948c4` 的 `include/map.h`、`src/map.cpp`、`include/play.h`／`src/play.cpp`。
+- 本地 OverKey `fb73e7e8690d4943489be9c8c468c13a0c17e730` 的 `include/map.h`、`src/map.cpp`、`include/play.h`／`src/play.cpp`，以及 GUI／TUI 的 key-count profile 與選歌過濾。
 
 這些來源是 format contract，不代表三個遊戲判定、LN release grace、顯示或浮點捨入完全相同。驗收需同時有文字 golden files、target parser round-trip，以及至少一次實際遊戲載入測試；只靠「自己的 writer 能讓自己的 reader 讀回」不足以宣稱相容。

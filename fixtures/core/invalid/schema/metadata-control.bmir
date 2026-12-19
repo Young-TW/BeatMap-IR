@@ -1,0 +1,18 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "line one\nline two",
+    "artist": "artist",
+    "title_unicode": "nul\u0000hidden",
+    "creator": "creator",
+    "difficulty": "difficulty",
+    "source": "source",
+    "tags": []
+  },
+  "key_count": 1,
+  "media": {},
+  "timing": [{ "at_us": "0", "beat_length_us": "500000/1", "meter": 4 }],
+  "objects": [],
+  "extensions": {}
+}

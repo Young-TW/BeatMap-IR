@@ -1,0 +1,28 @@
+[package]
+name = "bmir-cli"
+version = "0.1.0"
+description = "Validate, inspect, and compile BMIR charts"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "bmir"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+bmir = { path = "../bmir", features = ["all-targets"] }
+bmir-core.workspace = true
+bmir-target.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rustix = { version = "0.38.44", default-features = false, features = ["std", "fs"] }
+tempfile.workspace = true
+unicode-normalization = "0.1"
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+osu file format v14
+
+[General]
+AudioFilename: audio.mp3
+Mode: 3
+PreviewTime: 1500
+
+[Metadata]
+Title:T
+Artist:A
+Version:V
+
+[Difficulty]
+CircleSize:7
+
+[HitObjects]
+36,192,1000,1,0,0:0:0:0:
+475,192,1200,1,0,0:0:0:0:
+256,192,1400,128,0,1800:0:0:0:0:

@@ -1,0 +1,40 @@
+QuaVersion: 1
+Mode: Keys4
+Title: Example
+Artist: Composer
+Source: ''
+Creator: Mapper
+DifficultyName: 4K Hard
+AudioFile: audio.ogg
+BackgroundFile: ''
+SongPreviewTime: 30000
+Tags: bmir example
+HasScratchKey: false
+TimingPoints:
+  - StartTime: 0
+    Bpm: 120
+    Signature: Quadruple
+    Hidden: false
+  - StartTime: 60000
+    Bpm: 150
+    Signature: Quadruple
+    Hidden: false
+BPMDoesNotAffectScrollVelocity: false
+SliderVelocities:
+  - StartTime: 0
+    Multiplier: 1
+  - StartTime: 60000
+    Multiplier: 1.2
+HitObjects:
+  - StartTime: 0
+    EndTime: 0
+    Lane: 1
+    Type: Normal
+  - StartTime: 0
+    EndTime: 1000
+    Lane: 2
+    Type: Normal
+  - StartTime: 500
+    EndTime: 0
+    Lane: 4
+    Type: Mine

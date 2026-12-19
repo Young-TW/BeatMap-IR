@@ -1,0 +1,12 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": { "title": "", "artist": "", "creator": "", "difficulty": "", "source": "", "tags": [] },
+  "key_count": 1,
+  "media": {},
+  "timing": [{ "at_us": "0", "beat_length_us": "500000/1", "meter": 4 }],
+  "objects": [
+    { "id": "18446744073709551616", "lane": 0, "kind": { "type": "tap", "at_us": "0" }, "extensions": {} }
+  ],
+  "extensions": {}
+}

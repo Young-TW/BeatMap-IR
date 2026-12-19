@@ -1,8 +1,8 @@
 # BMIR Rust 實作設計
 
-狀態：API／workspace 草案，**尚未實作**。
+狀態：v1 Rust workspace、核心 codec／passes、共用 lowering、三個 targets 與 CLI **已實作**；本文件保留為架構、API 與驗收契約。
 
-實作必須遵守 `bmir-v1.md` 與 `target-lowering.md`，不能只實作本文件中的簡化 struct 就宣稱支援完整 BMIR。
+實作遵守 `bmir-v1.md` 與 `target-lowering.md`。下列 struct／函式片段描述 public contract 與資料形狀；實際 source 可能增加 validated newtype、helper 或診斷細節，不得以簡化片段取代完整核心語義。
 
 ## 1. Workspace 邊界
 
@@ -354,7 +354,7 @@ bmir compile chart.bmir --target overkey-osu-v1 -o out/
 3. Tap／Hold／Mine、同時間不同 lane chord、hold end 等於下一 head、同時同 lane head、重疊 Hold。
 4. i64 極限附近的量化、負數 half-ms table、i128 Rational 最終 overflow、約分與零／分母符號。加入 `m = 10^20`、`Lcur = Lref = 10^20` 這類「中間乘積超出 i128、約分後結果合法」案例，以及最終 canonical numerator／denominator 超界的對照組，確認結果不依賴乘除順序。
 5. Canonical `.bmir` round-trip、byte-determinism、unsorted arrays、core 與 nested extension duplicate JSON keys、bad versions、unknown fields、extension preservation；extension numbers 包含 `18446744073709551617`、任意 exponent、`1e0` 與 `-0`，確認不經 `f64` 且 token round-trip。
-6. First timing point、duplicate timing、scroll zero／negative、tempo shorter than 1 µs 等數值邊界；所有 metadata required／optional fields、source、unicode fields、tags 的 Unicode control injection（含 NUL／CR／LF）都須拒絕。
+6. First timing point、duplicate timing、scroll zero／negative、tempo shorter than 1 µs 等數值邊界；所有 metadata required／optional fields、source、unicode fields、tags 的 Unicode control injection（含 NUL／CR／LF）都須拒絕。重複 tag（包括非相鄰重複）也必須以後出現元素的 JSON path 拒絕，不得存入 `BTreeSet` 時順便靜默去重。
 7. `mirror(mirror(chart)) == chart`；canonicalize idempotence；合法變換後的 chart 仍通過 validation。
 8. 每個內建 semantic pass 在非空 extensions 下預設失敗且不變更原圖；`DropAll` 精確列出被移除 keys／ObjectIds，非法 remap 與 drop objects 有完整 audit diagnostics／PassId。
 
@@ -381,7 +381,7 @@ Property tests 優先以生成的語義合法小型圖為主；任意 bytes fuzz
 
 - `.osu`：以獨立 parser 或 osu decoder 讀回，不只比對自己的 struct；建立人工審核的小型 expected files。
 - `.qua`：以獨立 YAML parser 做語法測試。Quaver.API adapter 以 `Qua.Parse(output_bytes)` 取得已 Sort、已 validation 的 denormalized map（或直接模型則先明確 Sort），保存 `GetCommonBpm()` 後呼叫 `WithNormalizedSVs()`，逐 bit 比較 common BPM、最終 initial 與完整 normalized SliderVelocities。公開 API 不宣稱能觀測暫存 states；若執行暫存 trace 測試，另以同一 pinned source 加 instrumentation 的 harness 執行並比較 transition trace。兩條路徑都確認原 parsed document／輸出 bytes 仍是 `BPMDoesNotAffectScrollVelocity: false` 的 denormalized model。
-- OverKey：維持最小 C++ adapter 呼叫其 `loadBeatmap`，驗證長押、5K／6K、chord 與 metadata；不得依賴其目前對非法資料 clamp 的行為來掩蓋 bug。
+- OverKey：正式實作與自動化 compatibility corpus 全部使用 Rust。以獨立 test-only decoder 重放指定 revision 的 probe／full／info parser views，驗證 4K／7K、長押、chord 與 metadata，明確拒絕目前不可遊玩的 5K／6K；不得依賴 parser 對非法資料 clamp 的行為來掩蓋 bug。另以未提交的 adapter 或人工流程對實際 C++ parser／遊戲做 smoke test，並區分兩種證據。
 - Real-game smoke checklist 保存 backend version、profile 與測試結果；其結果與自動 golden tests 分開，不把人工通過混成 CI 綠燈。
 
 ### 8.4 驗收不變量
@@ -393,6 +393,7 @@ Property tests 優先以生成的語義合法小型圖為主；任意 bytes fuzz
 3. 物件種類與數量一致，除非明確允許的 loss 有完整 ObjectId report。
 4. 成功輸出沒有 target validation error；失敗沒有 partial output。
 5. 明確 ScrollMap 在降 float 前的每個事件精確等於 `m * Lcur / Lref`；輸出後則依 target 規格解析控制點，osu 驗證解碼後有效 SV，Quaver 比較 mixed-precision base BPM、f32 normalize 公開終態及可用的 instrumented transition trace。不得以理想 Rational 與 runtime float 直接精確相等作為錯誤的驗收條件。
+6. Rational 到 binary32／binary64 的最終轉換以獨立推導的固定 IEEE bit patterns 驗證雙重捨入反例、ties-to-even、subnormal 與 overflow；至少有一條 backend end-to-end case 同時檢查 format model 與重新解析的文字輸出。
 
 ## 9. 建議實作順序
 
@@ -401,7 +402,7 @@ Property tests 優先以生成的語義合法小型圖為主；任意 bytes fuzz
 3. **Target 基礎**：diagnostics、loss policy、quantization、target trait、CLI validate／inspect。
 4. **osu!mania**：完整格式 lowering 與 lane／time／tempo／scroll tests。
 5. **Quaver**：YAML interop、keys 1–10、Mine、BPM-compensated denormalized SV、common-BPM f64→int mirror、逐步 f32 runtime normalization、公開終態／instrumented trace 驗證與 meter 限制。
-6. **OverKey**：compatibility profile、本地 parser adapter 與 4K–7K integration tests。
+6. **OverKey**：compatibility profile、獨立 Rust parser-view decoder，以及實際支援的 4K／7K integration tests（5K／6K 必須拒絕）。
 7. **Transforms 與 compile CLI**：mirror、完整 lane remap、extension policy、explicit loss、資產 copy plan、staging directory＋no-replace atomic publish。
 8. 最後才排入 `.osu`／`.qua` importer、DSL／音樂拍點 resolver 或更多 targets。Importer 的未知欄位 preservation 是另一項設計工作，不應拖慢第一條可驗證的 `DSL -> BMIR -> targets` 路徑。
 

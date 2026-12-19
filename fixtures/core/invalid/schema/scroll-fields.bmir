@@ -1,0 +1,19 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": { "title": "", "artist": "", "creator": "", "difficulty": "", "source": "", "tags": [] },
+  "key_count": 1,
+  "media": {},
+  "timing": [{ "at_us": "0", "beat_length_us": "500000/1", "meter": 4 }],
+  "scroll": {
+    "reference_beat_length_us": "500000/1",
+    "initial_multiplier": "-1/1",
+    "interpolation": "linear",
+    "points": [
+      { "at_us": "0", "multiplier": "0/1" },
+      { "at_us": "1", "multiplier": "1/1", "curve": "ease-in" }
+    ]
+  },
+  "objects": [],
+  "extensions": {}
+}

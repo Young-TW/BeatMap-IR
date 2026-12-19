@@ -1,0 +1,80 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "Seven Key Roundtrip",
+    "title_unicode": null,
+    "artist": "BMIR Tests",
+    "artist_unicode": null,
+    "creator": "Compatibility Fixture",
+    "difficulty": "7K",
+    "source": "OverKey fb73e7e compatibility",
+    "tags": ["7k", "overkey"]
+  },
+  "key_count": 7,
+  "media": {
+    "audio": {
+      "path": "audio.ogg",
+      "sha256": null
+    },
+    "background": null,
+    "preview_time_us": null
+  },
+  "timing": [
+    {
+      "at_us": "0",
+      "beat_length_us": "500000/1",
+      "meter": 4
+    }
+  ],
+  "scroll": null,
+  "objects": [
+    {
+      "id": "1",
+      "lane": 0,
+      "kind": { "type": "tap", "at_us": "500000" },
+      "extensions": {}
+    },
+    {
+      "id": "2",
+      "lane": 1,
+      "kind": { "type": "tap", "at_us": "500000" },
+      "extensions": {}
+    },
+    {
+      "id": "3",
+      "lane": 2,
+      "kind": { "type": "tap", "at_us": "500000" },
+      "extensions": {}
+    },
+    {
+      "id": "4",
+      "lane": 3,
+      "kind": {
+        "type": "hold",
+        "start_us": "1000000",
+        "end_us": "1800000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "5",
+      "lane": 4,
+      "kind": { "type": "tap", "at_us": "1000000" },
+      "extensions": {}
+    },
+    {
+      "id": "6",
+      "lane": 5,
+      "kind": { "type": "tap", "at_us": "1000000" },
+      "extensions": {}
+    },
+    {
+      "id": "7",
+      "lane": 6,
+      "kind": { "type": "tap", "at_us": "1000000" },
+      "extensions": {}
+    }
+  ],
+  "extensions": {}
+}

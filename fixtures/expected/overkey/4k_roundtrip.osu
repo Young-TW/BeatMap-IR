@@ -1,0 +1,30 @@
+osu file format v14
+
+[General]
+AudioFilename: audio.ogg
+PreviewTime: -1
+Mode: 3
+
+[Metadata]
+Title:Four Key Roundtrip
+TitleUnicode:Four Key Roundtrip
+Artist:BMIR Tests
+ArtistUnicode:BMIR Tests
+Creator:Compatibility Fixture
+Version:4K
+Source:OverKey fb73e7e compatibility
+Tags:4k overkey
+
+[Difficulty]
+HPDrainRate:5.0
+CircleSize:4
+OverallDifficulty:5.0
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+64,192,0,1,0,0:0:0:0:
+192,192,0,1,0,0:0:0:0:
+320,192,1000,128,0,2000:0:0:0:0:
+448,192,1000,1,0,0:0:0:0:

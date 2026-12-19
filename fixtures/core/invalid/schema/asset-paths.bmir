@@ -1,0 +1,14 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": { "title": "", "artist": "", "creator": "", "difficulty": "", "source": "", "tags": [] },
+  "key_count": 1,
+  "media": {
+    "audio": { "path": "../audio.ogg", "sha256": null },
+    "background": { "path": "C:/background.png", "sha256": null },
+    "preview_time_us": null
+  },
+  "timing": [{ "at_us": "0", "beat_length_us": "500000/1", "meter": 4 }],
+  "objects": [],
+  "extensions": {}
+}

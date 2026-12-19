@@ -1,0 +1,56 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "Input order is not canonical order",
+    "artist": "BMIR",
+    "creator": "fixture",
+    "difficulty": "reader",
+    "source": "Array order has no core semantics",
+    "tags": ["z-last-after-canonical-sort", "a-first-after-canonical-sort"]
+  },
+  "key_count": 2,
+  "media": {
+    "audio": null,
+    "background": null,
+    "preview_time_us": null
+  },
+  "timing": [
+    {
+      "at_us": "1000000",
+      "beat_length_us": "400000/1",
+      "meter": 3
+    },
+    {
+      "at_us": "0",
+      "beat_length_us": "500000/1",
+      "meter": 4
+    }
+  ],
+  "scroll": {
+    "reference_beat_length_us": "500000/1",
+    "initial_multiplier": "1/1",
+    "points": [
+      { "at_us": "2000000", "multiplier": "2/1" },
+      { "at_us": "1000000", "multiplier": "3/2" }
+    ]
+  },
+  "objects": [
+    {
+      "id": "2",
+      "lane": 1,
+      "kind": { "type": "tap", "at_us": "1000000" },
+      "extensions": {}
+    },
+    {
+      "id": "1",
+      "lane": 0,
+      "kind": { "type": "tap", "at_us": "0" },
+      "extensions": {}
+    }
+  ],
+  "extensions": {
+    "z.extensions:key-order": 2,
+    "a.extensions:key-order": 1
+  }
+}

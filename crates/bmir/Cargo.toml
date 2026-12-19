@@ -1,0 +1,25 @@
+[package]
+name = "bmir"
+version = "0.1.0"
+description = "Target-neutral falling-rhythm beatmap intermediate representation"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+osu = ["dep:bmir-osu"]
+quaver = ["dep:bmir-quaver"]
+overkey = ["dep:bmir-overkey"]
+all-targets = ["osu", "quaver", "overkey"]
+
+[dependencies]
+bmir-core.workspace = true
+bmir-target.workspace = true
+bmir-osu = { workspace = true, optional = true }
+bmir-quaver = { workspace = true, optional = true }
+bmir-overkey = { workspace = true, optional = true }
+
+[lints]
+workspace = true

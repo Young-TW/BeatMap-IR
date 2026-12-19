@@ -1,0 +1,18 @@
+[package]
+name = "bmir-quaver"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic BMIR to Quaver v1 backend with runtime SV validation"
+
+[dependencies]
+bmir-core.workspace = true
+bmir-target.workspace = true
+serde.workspace = true
+serde_yml.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

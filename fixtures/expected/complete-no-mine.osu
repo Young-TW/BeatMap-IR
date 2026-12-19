@@ -1,0 +1,31 @@
+osu file format v14
+
+[General]
+AudioFilename: audio.ogg
+PreviewTime: 30000
+Mode: 3
+
+[Metadata]
+Title:Example
+TitleUnicode:Example
+Artist:Composer
+ArtistUnicode:Composer
+Creator:Mapper
+Version:4K Hard
+Source:
+Tags:bmir example
+
+[Difficulty]
+HPDrainRate:5.0
+CircleSize:4
+OverallDifficulty:5.0
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+0,-100,4,1,0,100,0,0
+60000,400,4,1,0,100,1,0
+60000,-83.33333333333333,4,1,0,100,0,0
+
+[HitObjects]
+64,192,0,1,0,0:0:0:0:
+192,192,0,128,0,1000:0:0:0:0:

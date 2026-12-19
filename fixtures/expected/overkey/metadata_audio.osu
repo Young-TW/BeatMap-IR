@@ -1,0 +1,33 @@
+osu file format v14
+
+[General]
+AudioFilename: song.ogg
+PreviewTime: 4250
+Mode: 3
+
+[Metadata]
+Title:Display Title
+TitleUnicode:表示タイトル
+Artist:ASCII Artist
+ArtistUnicode:藝術家
+Creator:Metadata Mapper
+Version:4K Metadata
+Source:OverKey compatibility audit
+Tags:metadata overkey
+
+[Difficulty]
+HPDrainRate:5.0
+CircleSize:4
+OverallDifficulty:5.0
+
+[Events]
+0,0,"cover.jpg",0,0
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+64,192,0,1,0,0:0:0:0:
+192,192,0,1,0,0:0:0:0:
+320,192,500,128,0,1500:0:0:0:0:
+448,192,500,1,0,0:0:0:0:

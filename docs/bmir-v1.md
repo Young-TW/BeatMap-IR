@@ -55,7 +55,7 @@ Musical frontend（beat / measure / tempo segment）
 - 讀取器 MUST 同時檢查內容識別與版號，不得只信任副檔名。
 - major 不同，或 minor 高於讀取器支援版本時 MUST 回報 `UnsupportedVersion`。
 - 同一 minor 內只能新增不破壞舊語義的可選 extension。改變時間、排序、物件語義或必要欄位 MUST 提升 major。
-- 未知 core 欄位、未知 `kind.type`、重複 JSON object key、非法 UTF-8 與尾隨的第二個 JSON 值皆為錯誤；不可猜測或使用最後一個值蓋掉先前者。
+- 未知 core 欄位、未知 `kind.type`、重複 JSON object key、重複 metadata tag、非法 UTF-8 與尾隨的第二個 JSON 值皆為錯誤；不可猜測或使用最後一個值蓋掉先前者，也不可將重複 tag 靜默去重後接受。
 - extension 放在 `extensions` map，key 採 `<namespace>:<name>`，例如 `quaver:editor-layer`。未知 extension 可在 BMIR 讀寫 round-trip 中保留完整 JSON value，但其語義不屬於 core。Extension 內的 JSON number 以通過 JSON grammar 驗證的原始 token 保存，支援任意精度與指數，不得先丟進 `f64`；extension object 同樣禁止 duplicate keys。Canonical writer 可重排 object keys 與統一 string escaping，但 MUST 保留 number token、array 順序與所有 value。
 
 這裡選 JSON 而非 RON／YAML，是為了讓非 Rust 前端能有成熟 parser，並避免 YAML 的隱含型別。`.bmir` 不是把 `.qua` 換副檔名；其 JSON schema、單位與版本規則獨立定義。

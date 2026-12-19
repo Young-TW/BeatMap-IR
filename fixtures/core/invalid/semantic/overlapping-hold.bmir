@@ -1,0 +1,13 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": { "title": "", "artist": "", "creator": "", "difficulty": "", "source": "", "tags": [] },
+  "key_count": 1,
+  "media": {},
+  "timing": [{ "at_us": "0", "beat_length_us": "500000/1", "meter": 4 }],
+  "objects": [
+    { "id": "2", "lane": 0, "kind": { "type": "tap", "at_us": "500" }, "extensions": {} },
+    { "id": "1", "lane": 0, "kind": { "type": "hold", "start_us": "0", "end_us": "1000" }, "extensions": {} }
+  ],
+  "extensions": {}
+}

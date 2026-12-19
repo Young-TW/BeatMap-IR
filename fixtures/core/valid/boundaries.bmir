@@ -1,0 +1,74 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "數值邊界",
+    "title_unicode": "数値境界",
+    "artist": "BMIR",
+    "artist_unicode": null,
+    "creator": "fixture",
+    "difficulty": "extreme but legal core",
+    "source": "docs/bmir-v1.md §3.2, §4.1",
+    "tags": ["boundary", "unsigned", "有理數"]
+  },
+  "key_count": 4294967295,
+  "media": {
+    "audio": {
+      "path": "tracks/audio.opus",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "background": null,
+    "preview_time_us": "-9223372036854775808"
+  },
+  "timing": [
+    {
+      "at_us": "-9223372036854775808",
+      "beat_length_us": "170141183460469231731687303715884105727/1",
+      "meter": 65535
+    }
+  ],
+  "scroll": {
+    "reference_beat_length_us": "1/170141183460469231731687303715884105727",
+    "initial_multiplier": "1/170141183460469231731687303715884105727",
+    "points": [
+      {
+        "at_us": "9223372036854775807",
+        "multiplier": "170141183460469231731687303715884105727/1"
+      }
+    ]
+  },
+  "objects": [
+    {
+      "id": "0",
+      "lane": 0,
+      "kind": {
+        "type": "hold",
+        "start_us": "-9223372036854775808",
+        "end_us": "-9223372036854775807"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "1",
+      "lane": 1,
+      "kind": { "type": "mine", "at_us": "0" },
+      "extensions": {}
+    },
+    {
+      "id": "18446744073709551615",
+      "lane": 4294967294,
+      "kind": { "type": "tap", "at_us": "9223372036854775807" },
+      "extensions": {
+        "fixture:note": null
+      }
+    }
+  ],
+  "extensions": {
+    "fixture:precision": {
+      "huge": 14411518807585587212345678901234567890e-999,
+      "negative_zero": -0,
+      "decimal_token": 1.2300e-004,
+      "nested": [null, true, false, "extension values are unconstrained JSON"]
+    }
+  }
+}

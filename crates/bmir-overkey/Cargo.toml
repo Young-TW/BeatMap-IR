@@ -1,0 +1,16 @@
+[package]
+name = "bmir-overkey"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "OverKey 4K/7K osu!mania v14 compatibility backend"
+
+[dependencies]
+bmir-core.workspace = true
+bmir-target.workspace = true
+bmir-osu.workspace = true
+
+[lints]
+workspace = true

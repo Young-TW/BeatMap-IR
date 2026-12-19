@@ -1,0 +1,19 @@
+[package]
+name = "bmir-osu"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic BMIR to osu!mania v14 backend"
+
+[dependencies]
+bmir-core.workspace = true
+bmir-target.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
