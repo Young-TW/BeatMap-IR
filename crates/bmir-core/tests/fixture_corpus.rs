@@ -32,8 +32,9 @@ fn bmir_files(directory: &Path) -> Vec<PathBuf> {
     }
     let mut paths = Vec::new();
     visit(directory, &mut paths);
-    assert!(
-        !paths.is_empty(),
+    assert_ne!(
+        paths,
+        [] as [PathBuf; 0],
         "missing corpus at {}",
         directory.display()
     );

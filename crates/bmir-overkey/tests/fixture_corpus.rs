@@ -204,7 +204,12 @@ fn every_emitted_fixture_and_its_hand_golden_match_independent_overkey_views() {
             .map(|asset| (asset.source.path.as_str(), asset.output_path.as_str()))
             .collect();
         assert_eq!(actual_assets, case.assets, "{} asset plan", case.name);
-        assert!(emission.report.losses.is_empty(), "{} losses", case.name);
+        assert_eq!(
+            emission.report.losses,
+            [] as [bmir_target::LossRecord; 0],
+            "{} losses",
+            case.name
+        );
     }
 }
 

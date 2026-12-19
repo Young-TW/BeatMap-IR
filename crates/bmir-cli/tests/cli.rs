@@ -118,7 +118,7 @@ fn assert_no_staging(parent: &Path) {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with(".bmir-staging-"))
         .collect::<Vec<_>>();
-    assert!(residue.is_empty(), "staging residue: {residue:?}");
+    assert_eq!(residue, Vec::<String>::new());
 }
 
 fn compile_arguments(chart: &Path, target: &str, destination: &Path) -> Vec<String> {
@@ -172,7 +172,7 @@ fn validate_and_inspect_accept_stdin_and_separate_diagnostics() {
                     && diagnostic["source"]["kind"] == "core"
             })
     );
-    assert!(validated.stderr.is_empty());
+    assert_eq!(validated.stderr, [] as [u8; 0]);
 
     let inspected = run(&["inspect", "-", "--json"], &bytes);
     assert_eq!(inspected.status.code(), Some(0));
@@ -201,7 +201,7 @@ fn suffix_rules_and_compile_stdin_are_explicit() {
     let wrong = write_chart(temp.path(), "chart.json", &chart(json!([tap(1, 0, 0)])));
     let output = run(&["validate", wrong.to_str().unwrap(), "--json"], b"");
     assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [] as [u8; 0]);
     let report: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(report["diagnostics"][0]["code"], "E_CLI_INPUT_SUFFIX");
     assert_eq!(report["diagnostics"][0]["source"]["kind"], "cli");
@@ -299,7 +299,7 @@ fn targets_json_is_complete_sorted_and_deterministic() {
     let first = run_ok(&["targets", "--json"]);
     let second = run_ok(&["targets", "--json"]);
     assert_eq!(first.stdout, second.stdout);
-    assert!(first.stderr.is_empty());
+    assert_eq!(first.stderr, [] as [u8; 0]);
     let document: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(document["schema_version"], "1.0");
     let targets = document["targets"].as_array().unwrap();
@@ -722,7 +722,7 @@ fn diagnostics_and_error_documents_are_byte_deterministic() {
     assert_eq!(first.status.code(), second.status.code());
     assert_eq!(first.stdout, second.stdout);
     assert_eq!(first.stderr, second.stderr);
-    assert!(first.stdout.is_empty());
+    assert_eq!(first.stdout, [] as [u8; 0]);
     let report: Value = serde_json::from_slice(&first.stderr).unwrap();
     assert_eq!(report["schema"], "bmir-cli-diagnostics");
     assert!(report["diagnostics"][0].get("location").is_some());

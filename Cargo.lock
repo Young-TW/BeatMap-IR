@@ -176,7 +176,6 @@ dependencies = [
  "num-integer",
  "num-traits",
  "proptest",
- "serde",
  "tempfile",
  "thiserror",
 ]

@@ -183,7 +183,10 @@ fn assets_audio_background_preview_and_empty_sentinels_match_overkey_views() {
 
     let no_assets = support::chart::chart(4);
     let no_asset_emission = emit(&no_assets);
-    assert!(no_asset_emission.assets.is_empty());
+    assert_eq!(
+        no_asset_emission.assets,
+        [] as [bmir_target::AssetBinding; 0]
+    );
     let no_asset_text = osu_text(&no_asset_emission).to_owned();
     assert!(no_asset_text.contains("AudioFilename: \n"));
     assert!(no_asset_text.contains("PreviewTime: -1\n"));

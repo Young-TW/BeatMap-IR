@@ -29,8 +29,8 @@ fn baseline_lossless_lowering_builds_typed_events() {
         output.chart.objects[0].kind,
         LoweredObjectKind::Tap { .. }
     ));
-    assert!(output.diagnostics.is_empty());
-    assert!(output.report.losses.is_empty());
+    assert_eq!(output.diagnostics, [] as [bmir_core::Diagnostic; 0]);
+    assert_eq!(output.report.losses, [] as [bmir_target::LossRecord; 0]);
     assert!(output.report.quantization.is_empty());
 }
 
@@ -43,7 +43,7 @@ fn native_mine_is_never_dropped_even_when_loss_is_allowed() {
     let policy = LossPolicy::default().with(LossCategory::DropMines);
     let output = lower_chart(&descriptor(TargetBackend::Quaver), &chart, &policy).unwrap();
     assert_eq!(output.chart.objects.len(), 2);
-    assert!(output.report.losses.is_empty());
+    assert_eq!(output.report.losses, [] as [bmir_target::LossRecord; 0]);
     assert!(!has_code(&output.diagnostics, "W_DROP_MINES"));
 }
 
@@ -90,7 +90,7 @@ fn scroll_policy_only_applies_when_native_support_is_missing() {
     let policy = LossPolicy::default().with(LossCategory::DropScroll);
     let native = lower_chart(&descriptor(TargetBackend::Osu), &chart, &policy).unwrap();
     assert!(native.chart.scroll.is_some());
-    assert!(native.report.losses.is_empty());
+    assert_eq!(native.report.losses, [] as [bmir_target::LossRecord; 0]);
     assert!(!has_code(&native.diagnostics, "W_DROP_SCROLL"));
 
     let rejected = lower_chart(
@@ -105,7 +105,7 @@ fn scroll_policy_only_applies_when_native_support_is_missing() {
     assert_eq!(dropped.report.losses.len(), 1);
     let loss = &dropped.report.losses[0];
     assert_eq!(loss.category, LossCategory::DropScroll);
-    assert!(loss.object_ids.is_empty());
+    assert_eq!(loss.object_ids, [] as [ObjectId; 0]);
     assert_eq!(loss.locations.len(), 2); // reference and initial; no points
     assert!(has_code(&dropped.diagnostics, "W_DROP_SCROLL"));
 }

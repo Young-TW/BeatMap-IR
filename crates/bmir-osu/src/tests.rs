@@ -122,7 +122,10 @@ fn reviewed_complete_golden_is_byte_exact_and_drop_is_audited() {
     assert_eq!(emission.report.losses.len(), 1);
     assert_eq!(emission.report.losses[0].category, LossCategory::DropMines);
     assert_eq!(emission.report.losses[0].object_ids, vec![ObjectId(3)]);
-    assert!(!emission.report.losses[0].locations.is_empty());
+    assert_ne!(
+        emission.report.losses[0].locations,
+        [] as [bmir_core::Location; 0]
+    );
 
     let parsed = parsed(&emission);
     assert_eq!(parsed.general["PreviewTime"], "30000");
@@ -172,7 +175,7 @@ fn overkey_corpus_reuses_the_identical_pure_format_encoding() {
         ),
     ] {
         let emission = emit_fixture(input, expected, &options());
-        assert!(emission.report.losses.is_empty());
+        assert_eq!(emission.report.losses, [] as [bmir_target::LossRecord; 0]);
         assert!(emission.report.quantization.is_empty());
     }
     let chart = bmir_core::read_str(include_str!(

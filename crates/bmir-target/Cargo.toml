@@ -12,7 +12,6 @@ bmir-core.workspace = true
 num-bigint.workspace = true
 num-integer.workspace = true
 num-traits.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

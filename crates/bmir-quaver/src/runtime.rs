@@ -462,7 +462,7 @@ mod tests {
         assert!(replay.normalized.bpm_does_not_affect_scroll_velocity);
         assert_eq!(chart, original);
         assert!(!chart.bpm_does_not_affect_scroll_velocity);
-        assert!(chart.slider_velocities.is_empty());
+        assert_eq!(chart.slider_velocities, [] as [SliderVelocity; 0]);
         assert_eq!(chart.initial_scroll_velocity.to_bits(), 0);
 
         let mut sorted = chart;
@@ -524,7 +524,7 @@ mod tests {
         let replay = replay_normalization(&chart).unwrap();
         assert_eq!(chart, original);
         assert!(!chart.bpm_does_not_affect_scroll_velocity);
-        assert!(chart.slider_velocities.is_empty());
+        assert_eq!(chart.slider_velocities, [] as [SliderVelocity; 0]);
         assert_eq!(chart.initial_scroll_velocity.to_bits(), 0);
         assert_eq!(replay.common_bpm, 60.0);
         assert_eq!(replay.normalized.initial_scroll_velocity, 2.0);

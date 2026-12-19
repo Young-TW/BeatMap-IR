@@ -258,7 +258,10 @@ fn loss_and_emission_canonicalization_merges_and_deduplicates() {
 #[test]
 fn options_constructors_do_not_cross_backend_variants() {
     let osu = EmitOptions::new(TargetOptions::Osu(bmir_target::OsuOptions::default()));
-    assert!(osu.check_target(&descriptor(TargetBackend::Osu)).is_empty());
+    assert_eq!(
+        osu.check_target(&descriptor(TargetBackend::Osu)),
+        [] as [bmir_core::Diagnostic; 0]
+    );
     assert_eq!(
         osu.check_target(&descriptor(TargetBackend::Quaver))[0]
             .code

@@ -33,7 +33,7 @@ fn hand_derived_complete_fixture_matches_semantics_and_bytes() {
     assert_eq!(emission.assets.len(), 1);
     assert_eq!(emission.assets[0].source.path, "audio.ogg");
     assert_eq!(emission.assets[0].output_path.as_str(), "audio.ogg");
-    assert!(emission.report.losses.is_empty());
+    assert_eq!(emission.report.losses, [] as [bmir_target::LossRecord; 0]);
 
     let yaml = std::str::from_utf8(&emission.files[0].bytes).unwrap();
     let expected: QuaDocument = serde_yml::from_str(COMPLETE_QUA).unwrap();

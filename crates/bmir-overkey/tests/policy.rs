@@ -123,7 +123,7 @@ fn drop_scroll_has_complete_audit_and_no_ghost_control_processing() {
     assert_eq!(emission.report.losses.len(), 1);
     let loss = &emission.report.losses[0];
     assert_eq!(loss.category, LossCategory::DropScroll);
-    assert!(loss.object_ids.is_empty());
+    assert_eq!(loss.object_ids, [] as [bmir_core::ObjectId; 0]);
 
     let mut actual: Vec<_> = loss
         .locations

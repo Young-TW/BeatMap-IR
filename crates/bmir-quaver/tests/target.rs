@@ -148,7 +148,7 @@ fn native_mines_are_never_removed_or_reported_as_loss() {
     assert_eq!(mine.object_type, HitObjectType::Mine);
     assert_eq!(mine.start_time, 0);
     assert_eq!(mine.end_time, 0);
-    assert!(lowered.report.losses.is_empty());
+    assert_eq!(lowered.report.losses, [] as [bmir_target::LossRecord; 0]);
     assert!(!lowered.diagnostics.iter().any(|diagnostic| {
         matches!(diagnostic.code.as_str(), "W_DROP_MINES" | "W_DROP_SCROLL")
     }));
@@ -546,7 +546,10 @@ fn asset_plans_flatten_dedup_and_detect_every_collision_namespace() {
 #[test]
 fn null_scroll_preserves_empty_native_list_but_runs_normalization() {
     let lowered = lower(&chart(4));
-    assert!(lowered.document.slider_velocities.is_empty());
+    assert_eq!(
+        lowered.document.slider_velocities,
+        [] as [bmir_quaver::SliderVelocity; 0]
+    );
     assert!(!lowered.document.bpm_does_not_affect_scroll_velocity);
     assert_eq!(lowered.document.initial_scroll_velocity.to_bits(), 0);
     assert_eq!(lowered.normalization.common_bpm, 120.0);
@@ -561,11 +564,12 @@ fn null_scroll_preserves_empty_native_list_but_runs_normalization() {
             .bpm_does_not_affect_scroll_velocity
     );
     let generic = yaml(&emit(&chart(4)));
-    assert!(
+    assert_eq!(
         generic["SliderVelocities"]
             .as_sequence()
             .unwrap()
-            .is_empty()
+            .as_slice(),
+        [] as [Value; 0]
     );
     assert!(generic.get("InitialScrollVelocity").is_none());
 }
