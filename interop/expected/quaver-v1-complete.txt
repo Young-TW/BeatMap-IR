@@ -1,0 +1,11 @@
+keys 4 scratch False
+text Example|Composer|Mapper|4K Hard||bmir example
+extra ||-1|-1
+files audio.ogg|||30000
+timing 0 120 Quadruple hidden False
+timing 60000 150 Quadruple hidden False
+scroll default initial 1
+  sv 60000 1.5
+note 0 0 -1 Normal [Normal] [] layer 0 group $Default
+note 1 0 1000 Normal [Normal] [] layer 0 group $Default
+note 3 500 -1 Mine [Normal] [] layer 0 group $Default

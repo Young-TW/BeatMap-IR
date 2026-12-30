@@ -1,0 +1,99 @@
+{
+  "format": "bmir",
+  "version": "1.1",
+  "metadata": {
+    "title": "Features",
+    "title_unicode": "特性",
+    "artist": "Composer",
+    "artist_unicode": "作曲者",
+    "creator": "Mapper",
+    "difficulty": "7K+7K",
+    "source": "BMIR",
+    "tags": [
+      "bmir",
+      "features"
+    ]
+  },
+  "key_count": 14,
+  "media": {
+    "audio": {
+      "path": "audio.ogg",
+      "sha256": null
+    },
+    "background": {
+      "path": "bg.png",
+      "sha256": null
+    },
+    "preview_time_us": "4000000"
+  },
+  "timing": [
+    {
+      "at_us": "-1500000",
+      "beat_length_us": "500000/1",
+      "meter": 4
+    },
+    {
+      "at_us": "8000000",
+      "beat_length_us": "250000/1",
+      "meter": 3
+    }
+  ],
+  "scroll": null,
+  "objects": [
+    {
+      "id": "1",
+      "lane": 0,
+      "kind": {
+        "type": "tap",
+        "at_us": "0"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "2",
+      "lane": 6,
+      "kind": {
+        "type": "hold",
+        "start_us": "500000",
+        "end_us": "1500000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "3",
+      "lane": 7,
+      "kind": {
+        "type": "tap",
+        "at_us": "1000000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "6",
+      "lane": 13,
+      "kind": {
+        "type": "tap",
+        "at_us": "5000000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "7",
+      "lane": 3,
+      "kind": {
+        "type": "tap",
+        "at_us": "9000000"
+      },
+      "extensions": {}
+    }
+  ],
+  "features": {
+    "layout": {
+      "stages": [
+        7,
+        7
+      ]
+    }
+  },
+  "extensions": {}
+}

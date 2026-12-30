@@ -1,0 +1,12 @@
+stages 7+7 special False
+text Features|特性|Composer|作曲者|Mapper|7K+7K|BMIR|bmir features
+files audio.ogg|bg.png|4000
+settings od 5 hp 5 lead 0 countdown None 0 epilepsy False
+bookmarks 
+timing phase 500 500 4/4 omit False
+timing 8000 250 3/4 omit False
+note 0 0 -1 [Gameplay/normal-hitnormal@100]
+note 6 500 1500 [hold]
+note 7 1000 -1 [Gameplay/normal-hitnormal@100]
+note 13 5000 -1 [Gameplay/normal-hitnormal@100]
+note 3 9000 -1 [Gameplay/normal-hitnormal@100]

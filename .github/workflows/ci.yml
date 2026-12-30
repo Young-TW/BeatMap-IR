@@ -3,10 +3,17 @@ name: ci
 on:
   push:
   pull_request:
+  schedule:
+    # The games change without this repository changing.
+    - cron: "0 3 * * 1"
 
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -19,3 +26,38 @@ jobs:
       - run: cargo doc --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - uses: Swatinem/rust-cache@v2
+      # Development dependencies may need a newer compiler.
+      - run: cargo build --workspace --all-features --locked
+
+  schema:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install jsonschema
+      - run: python3 schema/check.py
+
+  # Reads BMIR output with the code of the real games.
+  interop:
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [overkey, quaver, osu]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-dotnet@v4
+        if: matrix.game != 'overkey'
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: interop/run.sh ${{ matrix.game }}

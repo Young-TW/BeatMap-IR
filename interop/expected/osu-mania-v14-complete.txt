@@ -1,0 +1,10 @@
+stages 4 special False
+text Example|Example|Composer|Composer|Mapper|4K Hard||bmir example
+files audio.ogg||30000
+settings od 5 hp 5 lead 0 countdown None 0 epilepsy False
+bookmarks 
+timing phase 0 500 4/4 omit False
+timing 60000 400 4/4 omit False
+effect 60000 1.2 kiai False
+note 0 0 -1 [Gameplay/normal-hitnormal@100]
+note 1 0 1000 [hold]

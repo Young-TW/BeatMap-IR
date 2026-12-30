@@ -1,3 +1,6 @@
 /target/
 **/*.rs.bk
 .bmir-staging-*/
+/interop/*/obj/
+/interop/*/bin/
+__pycache__/

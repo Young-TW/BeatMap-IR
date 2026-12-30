@@ -1,0 +1,28 @@
+keys 8 scratch True
+text Features|Composer|Mapper|8K Everything|BMIR|bmir features
+extra Test|First line\nSecond line|11|22
+files audio.ogg|bg.png|banner.png|4000
+timing -1500 120 Quadruple hidden False
+timing 8000 240 Triple hidden True
+scroll default initial 1
+  sv 1000 0
+  sv 2000 -0.5
+  sv 3000 1.5
+  factor 0 1
+  factor 4000 2
+scroll $Global  initial 1
+  sv 7000 1
+scroll slow 255,128,0 initial 0.5
+  sv 4000 0.25
+note 0 0 -1 Normal [Whistle, Clap] [] layer 0 group $Default
+note 3 500 1500 Normal [Normal] [] layer 1 group $Default
+note 7 1000 -1 Normal [Normal] [1@80,2@50] layer 0 group $Default
+note 5 2000 -1 Mine [Normal] [] layer 0 group $Default
+note 6 2500 3500 Mine [Normal] [] layer 0 group $Default
+note 1 5000 -1 Normal [Normal] [] layer 0 group slow
+note 2 9000 -1 Normal [Normal] [] layer 0 group $Default
+sample kick.wav False
+sample snare.wav True
+effect 3000 2 40
+layer Vocals False 0,0,255
+bookmark 5000 Drop 0,255,0

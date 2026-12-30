@@ -1,0 +1,15 @@
+stages 8 special True
+text Features|特性|Composer|作曲者|Mapper|8K Everything|BMIR|bmir features
+files audio.ogg|bg.png|4000
+settings od 8.2 hp 7 lead 1000 countdown HalfSpeed 1 epilepsy True
+bookmarks 5000
+break 6000 7000
+timing phase 500 500 4/4 omit False
+timing 8000 250 3/4 omit False
+effect 4000 1 kiai True
+effect 8000 1 kiai False
+note 0 0 -1 [Gameplay/soft-hitnormal2@60,Gameplay/soft-hitwhistle2@60,Gameplay/soft-hitclap2@60]
+note 3 500 1500 [hold]
+note 7 1000 -1 [kick.wav@80]
+note 1 5000 -1 [Gameplay/normal-hitnormal@100]
+note 2 9000 -1 [Gameplay/normal-hitnormal@100]
