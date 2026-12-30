@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "BMIR v1.0 chart",
-  "description": "Structural JSON Schema for the BMIR v1 core format. Cross-field, uniqueness, ordering-independent temporal, raw JSON token, and target-specific rules require the semantic validation described in schema/README.md.",
+  "title": "BMIR v1 chart",
+  "description": "Structural JSON Schema for the BMIR v1.0 and v1.1 core format. Cross-field, uniqueness, ordering-independent temporal, raw JSON token, and target-specific rules require the semantic validation described in schema/README.md.",
   "type": "object",
   "required": [
     "format",
@@ -18,7 +18,10 @@
       "const": "bmir"
     },
     "version": {
-      "const": "1.0"
+      "enum": [
+        "1.0",
+        "1.1"
+      ]
     },
     "metadata": {
       "$ref": "#/$defs/Metadata"
@@ -52,6 +55,16 @@
       "items": {
         "$ref": "#/$defs/ChartObject"
       }
+    },
+    "features": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Features"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "extensions": {
       "$ref": "#/$defs/ExtensionMap"
@@ -347,6 +360,9 @@
             },
             {
               "$ref": "#/$defs/MineKind"
+            },
+            {
+              "$ref": "#/$defs/MineHoldKind"
             }
           ]
         },
@@ -408,6 +424,924 @@
         }
       },
       "additionalProperties": false
+    },
+    "MineHoldKind": {
+      "type": "object",
+      "required": [
+        "type",
+        "start_us",
+        "end_us"
+      ],
+      "properties": {
+        "type": {
+          "const": "mine_hold"
+        },
+        "start_us": {
+          "$ref": "#/$defs/Time"
+        },
+        "end_us": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "additionalProperties": false,
+      "description": "The semantic rule end_us > start_us is intentionally not claimed by this structural schema."
+    },
+    "Percent": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "Tenths": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "Index": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "Color": {
+      "type": "string",
+      "pattern": "^#[0-9a-f]{6}$"
+    },
+    "Interval": {
+      "type": "object",
+      "required": [
+        "start_us",
+        "end_us"
+      ],
+      "properties": {
+        "start_us": {
+          "$ref": "#/$defs/Time"
+        },
+        "end_us": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Half-open range; end_us > start_us is a semantic rule."
+    },
+    "SampleUse": {
+      "type": "object",
+      "required": [
+        "sample"
+      ],
+      "properties": {
+        "sample": {
+          "$ref": "#/$defs/Index"
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Percent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "SignedScrollPoint": {
+      "type": "object",
+      "required": [
+        "at_us",
+        "multiplier"
+      ],
+      "properties": {
+        "at_us": {
+          "$ref": "#/$defs/Time"
+        },
+        "multiplier": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ScrollTrack": {
+      "type": "object",
+      "properties": {
+        "initial_multiplier": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "points": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SignedScrollPoint"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "speed_factors": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SignedScrollPoint"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ScrollGroup": {
+      "type": "object",
+      "properties": {
+        "initial_multiplier": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "points": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SignedScrollPoint"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "speed_factors": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SignedScrollPoint"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ObjectSound": {
+      "type": "object",
+      "properties": {
+        "flags": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "normal",
+                  "whistle",
+                  "finish",
+                  "clap"
+                ]
+              },
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bank": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "normal": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "normal",
+                        "soft",
+                        "drum"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "addition": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "normal",
+                        "soft",
+                        "drum"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "index": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Index"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "volume": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Percent"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "samples": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SampleUse"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Features": {
+      "type": "object",
+      "properties": {
+        "metadata": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "genre": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/MetadataText"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "LF is the only allowed control character.",
+                      "pattern": "^[^\\u0000-\\u0009\\u000B-\\u001F\\u007F-\\u009F]*$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "map_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ObjectId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "map_set_id": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ObjectId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tag_text": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/MetadataText"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "difficulty": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "overall_tenths": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Tenths"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "hp_tenths": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Tenths"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "layout": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "stages": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/KeyCount"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "scratch_lane": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Lane"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "presentation": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "banner": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/AssetRef"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "video": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "asset",
+                        "start_us"
+                      ],
+                      "properties": {
+                        "asset": {
+                          "$ref": "#/$defs/AssetRef"
+                        },
+                        "start_us": {
+                          "$ref": "#/$defs/Time"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "breaks": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/Interval"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "kiai": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/Interval"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "barlines": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "at_us",
+                          "mode"
+                        ],
+                        "properties": {
+                          "at_us": {
+                            "$ref": "#/$defs/Time"
+                          },
+                          "mode": {
+                            "enum": [
+                              "omit_first",
+                              "hide_all"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "lead_in_us": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ObjectId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "countdown": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "speed"
+                      ],
+                      "properties": {
+                        "speed": {
+                          "enum": [
+                            "none",
+                            "normal",
+                            "half",
+                            "double"
+                          ]
+                        },
+                        "offset_beats": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/Index"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "epilepsy_warning": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sounds": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "samples": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "asset"
+                        ],
+                        "properties": {
+                          "asset": {
+                            "$ref": "#/$defs/AssetRef"
+                          },
+                          "unaffected_by_rate": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bank_files": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/AssetRef"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "objects": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "description": "Keys are ObjectId strings of existing objects.",
+                      "propertyNames": {
+                        "$ref": "#/$defs/ObjectId"
+                      },
+                      "additionalProperties": {
+                        "$ref": "#/$defs/ObjectSound"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "events": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "at_us",
+                          "sample"
+                        ],
+                        "properties": {
+                          "at_us": {
+                            "$ref": "#/$defs/Time"
+                          },
+                          "sample": {
+                            "$ref": "#/$defs/Index"
+                          },
+                          "volume": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/Percent"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scroll": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "reference_beat_length_us"
+              ],
+              "properties": {
+                "reference_beat_length_us": {
+                  "$ref": "#/$defs/PositiveRational"
+                },
+                "default": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ScrollTrack"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "global": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/ScrollTrack"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "groups": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "pattern": "^[^$\\u0000-\\u001F\\u007F-\\u009F][^\\u0000-\\u001F\\u007F-\\u009F]*$"
+                      },
+                      "additionalProperties": {
+                        "$ref": "#/$defs/ScrollGroup"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "object_groups": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "description": "Keys are ObjectId strings of existing objects.",
+                      "propertyNames": {
+                        "$ref": "#/$defs/ObjectId"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "description": "Mutually exclusive with the top-level scroll member."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "editor": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "bookmarks": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "at_us"
+                        ],
+                        "properties": {
+                          "at_us": {
+                            "$ref": "#/$defs/Time"
+                          },
+                          "note": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/MetadataText"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "color": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/Color"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "layers": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "name"
+                        ],
+                        "properties": {
+                          "name": {
+                            "$ref": "#/$defs/MetadataText"
+                          },
+                          "hidden": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "color": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/$defs/Color"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "object_layers": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "description": "Keys are ObjectId strings of existing objects.",
+                      "propertyNames": {
+                        "$ref": "#/$defs/ObjectId"
+                      },
+                      "additionalProperties": {
+                        "$ref": "#/$defs/Index"
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "description": "Optional v1.1 data. References between members are checked by semantic validation."
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "version": {
+            "const": "1.0"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "then": {
+        "properties": {
+          "features": false,
+          "objects": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "tap",
+                        "hold",
+                        "mine"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

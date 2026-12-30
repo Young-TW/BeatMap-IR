@@ -1,6 +1,7 @@
 use bmir_target::{
-    ControlTimePrecision, KeyCountPredicate, NumericPrecision, NumericRange, ObjectKindCapability,
-    ObjectTimePrecision, ScrollCapability, TargetBackend, TargetDescriptor, TimeRange,
+    ControlTimePrecision, ExactRange, KeyCountPredicate, NumericPrecision, NumericRange,
+    ObjectKindCapability, ObjectTimePrecision, ScrollCapability, TargetBackend, TargetDescriptor,
+    TimeRange,
 };
 use serde::Serialize;
 
@@ -68,6 +69,10 @@ pub(crate) struct JsonTargetDescriptor {
     scroll_multiplier_precision: &'static str,
     control_value_range: JsonNumericRange,
     allow_empty: bool,
+    features: Vec<String>,
+    known_extensions: Vec<String>,
+    beat_length_range_ms: Option<[String; 2]>,
+    scroll_multiplier_range: Option<[String; 2]>,
 }
 
 impl From<&TargetDescriptor> for JsonTargetDescriptor {
@@ -125,8 +130,31 @@ impl From<&TargetDescriptor> for JsonTargetDescriptor {
             scroll_multiplier_precision: numeric_precision(descriptor.scroll_multiplier_precision),
             control_value_range: descriptor.control_value_range.into(),
             allow_empty: descriptor.allow_empty,
+            features: descriptor
+                .features
+                .iter()
+                .map(|feature| snake_case(&format!("{feature:?}")))
+                .collect(),
+            known_extensions: descriptor.known_extensions.iter().cloned().collect(),
+            beat_length_range_ms: descriptor.beat_length_range.map(exact_range),
+            scroll_multiplier_range: descriptor.scroll_multiplier_range.map(exact_range),
         }
     }
+}
+
+fn exact_range(range: ExactRange) -> [String; 2] {
+    [range.min.to_string(), range.max.to_string()]
+}
+
+fn snake_case(name: &str) -> String {
+    let mut output = String::new();
+    for character in name.chars() {
+        if character.is_ascii_uppercase() && !output.is_empty() {
+            output.push('_');
+        }
+        output.push(character.to_ascii_lowercase());
+    }
+    output
 }
 
 const fn numeric_precision(precision: NumericPrecision) -> &'static str {

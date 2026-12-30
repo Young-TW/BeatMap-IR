@@ -1,0 +1,17 @@
+[package]
+name = "bmir-dsl"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Text language which places mania notes on beats and compiles to BMIR"
+
+[dependencies]
+bmir-core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

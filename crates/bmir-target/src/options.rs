@@ -62,10 +62,10 @@ pub struct DifficultyError {
 /// Backend-specific osu output options.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct OsuOptions {
-    /// HP drain rate stored as fixed tenths.
-    pub hp_drain_rate: DifficultyTenths,
-    /// Overall difficulty stored as fixed tenths.
-    pub overall_difficulty: DifficultyTenths,
+    /// HP drain rate; `None` uses the chart value, then 5.0.
+    pub hp_drain_rate: Option<DifficultyTenths>,
+    /// Overall difficulty; `None` uses the chart value, then 5.0.
+    pub overall_difficulty: Option<DifficultyTenths>,
 }
 
 /// Quaver v1 has no backend-specific scalar options.

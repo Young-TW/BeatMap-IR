@@ -1,0 +1,284 @@
+{
+  "format": "bmir",
+  "version": "1.0",
+  "metadata": {
+    "title": "Features",
+    "title_unicode": "特性",
+    "artist": "Composer",
+    "artist_unicode": "作曲者",
+    "creator": "Mapper",
+    "difficulty": "8K Everything",
+    "source": "BMIR",
+    "tags": [
+      "bmir",
+      "features"
+    ]
+  },
+  "key_count": 8,
+  "media": {
+    "audio": {
+      "path": "audio.ogg",
+      "sha256": null
+    },
+    "background": {
+      "path": "bg.png",
+      "sha256": null
+    },
+    "preview_time_us": "4000000"
+  },
+  "timing": [
+    {
+      "at_us": "-1500000",
+      "beat_length_us": "500000/1",
+      "meter": 4
+    },
+    {
+      "at_us": "8000000",
+      "beat_length_us": "250000/1",
+      "meter": 3
+    }
+  ],
+  "scroll": null,
+  "objects": [
+    {
+      "id": "1",
+      "lane": 0,
+      "kind": {
+        "type": "tap",
+        "at_us": "0"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "2",
+      "lane": 3,
+      "kind": {
+        "type": "hold",
+        "start_us": "500000",
+        "end_us": "1500000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "3",
+      "lane": 7,
+      "kind": {
+        "type": "tap",
+        "at_us": "1000000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "4",
+      "lane": 5,
+      "kind": {
+        "type": "mine",
+        "at_us": "2000000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "5",
+      "lane": 6,
+      "kind": {
+        "type": "mine_hold",
+        "start_us": "2500000",
+        "end_us": "3500000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "6",
+      "lane": 1,
+      "kind": {
+        "type": "tap",
+        "at_us": "5000000"
+      },
+      "extensions": {}
+    },
+    {
+      "id": "7",
+      "lane": 2,
+      "kind": {
+        "type": "tap",
+        "at_us": "9000000"
+      },
+      "extensions": {}
+    }
+  ],
+  "features": {
+    "metadata": {
+      "genre": "Test",
+      "description": "First line\nSecond line",
+      "map_id": "11",
+      "map_set_id": "22"
+    },
+    "difficulty": {
+      "overall_tenths": 82,
+      "hp_tenths": 70
+    },
+    "layout": {
+      "scratch_lane": 7
+    },
+    "presentation": {
+      "banner": {
+        "path": "banner.png"
+      },
+      "video": {
+        "asset": {
+          "path": "video.mp4"
+        },
+        "start_us": "-250000"
+      },
+      "breaks": [
+        {
+          "start_us": "6000000",
+          "end_us": "7000000"
+        }
+      ],
+      "kiai": [
+        {
+          "start_us": "4000000",
+          "end_us": "8000000"
+        }
+      ],
+      "barlines": [
+        {
+          "at_us": "8000000",
+          "mode": "hide_all"
+        }
+      ],
+      "lead_in_us": "1000000",
+      "countdown": {
+        "speed": "half",
+        "offset_beats": 1
+      },
+      "epilepsy_warning": true
+    },
+    "sounds": {
+      "samples": [
+        {
+          "asset": {
+            "path": "kick.wav"
+          }
+        },
+        {
+          "asset": {
+            "path": "snare.wav"
+          },
+          "unaffected_by_rate": true
+        }
+      ],
+      "bank_files": [
+        {
+          "path": "soft-hitclap2.wav"
+        }
+      ],
+      "objects": {
+        "1": {
+          "flags": [
+            "whistle",
+            "clap"
+          ],
+          "bank": {
+            "normal": "soft",
+            "addition": "soft",
+            "index": 2,
+            "volume": 60
+          }
+        },
+        "3": {
+          "samples": [
+            {
+              "sample": 0,
+              "volume": 80
+            },
+            {
+              "sample": 1,
+              "volume": 50
+            }
+          ]
+        }
+      },
+      "events": [
+        {
+          "at_us": "3000000",
+          "sample": 1,
+          "volume": 40
+        }
+      ]
+    },
+    "scroll": {
+      "reference_beat_length_us": "500000/1",
+      "default": {
+        "initial_multiplier": "1/1",
+        "points": [
+          {
+            "at_us": "1000000",
+            "multiplier": "0/1"
+          },
+          {
+            "at_us": "2000000",
+            "multiplier": "-1/2"
+          },
+          {
+            "at_us": "3000000",
+            "multiplier": "3/2"
+          }
+        ],
+        "speed_factors": [
+          {
+            "at_us": "0",
+            "multiplier": "1/1"
+          },
+          {
+            "at_us": "4000000",
+            "multiplier": "2/1"
+          }
+        ]
+      },
+      "global": {
+        "points": [
+          {
+            "at_us": "7000000",
+            "multiplier": "1/1"
+          }
+        ]
+      },
+      "groups": {
+        "slow": {
+          "initial_multiplier": "1/2",
+          "points": [
+            {
+              "at_us": "4000000",
+              "multiplier": "1/4"
+            }
+          ],
+          "color": "#ff8000"
+        }
+      },
+      "object_groups": {
+        "6": "slow"
+      }
+    },
+    "editor": {
+      "bookmarks": [
+        {
+          "at_us": "5000000",
+          "note": "Drop",
+          "color": "#00ff00"
+        }
+      ],
+      "layers": [
+        {
+          "name": "Vocals",
+          "color": "#0000ff"
+        }
+      ],
+      "object_layers": {
+        "2": 0
+      }
+    }
+  },
+  "extensions": {}
+}

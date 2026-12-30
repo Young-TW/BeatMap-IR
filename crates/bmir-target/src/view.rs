@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
+use bmir_core::features::Features;
 use bmir_core::{
-    Chart, ChartObject, KeyCount, ObjectId, ObjectKind, PositiveRational, Rational, ScrollPoint,
-    Time, TimingPoint,
+    Chart, ChartObject, KeyCount, ObjectId, ObjectKind, PositiveRational, Rational, ScrollMap,
+    ScrollPoint, Time, TimingPoint,
 };
 
 use crate::{
@@ -10,10 +11,9 @@ use crate::{
     IntervalIssueKind, Location, LossCategory, LossPolicy, LoweredControlSample, LoweredNumber,
     LoweredScrollEvent, LoweredTime, LoweringReport, ObjectKindCapability, OutputPlan,
     PlayableInterval, QuantizeError, Severity, SourceRef, TargetBackend, TargetDescriptor,
-    bpm_from_beat_length, count_object_time, effective_scroll, lower_integer_time,
-    lower_scroll_event_for_target, metadata_location, rational_div_i128, target_diagnostic,
-    target_error, target_error_at, target_warning, validate_control_order,
-    validate_playable_intervals,
+    bpm_from_beat_length, count_object_time, lower_integer_time, lower_scroll_event_for_target,
+    metadata_location, rational_div_i128, target_diagnostic, target_error, target_error_at,
+    target_warning, validate_control_order, validate_playable_intervals,
 };
 
 /// One original event and its native target time. Float-containing target-local
@@ -48,6 +48,13 @@ pub enum LoweredObjectKind {
         /// Lowered mine event and its source identity.
         event: LoweredEvent,
     },
+    /// Native mine which stays active for a while.
+    MineHold {
+        /// Lowered start of the active period.
+        start: LoweredEvent,
+        /// Lowered end of the active period.
+        end: LoweredEvent,
+    },
 }
 
 impl LoweredObjectKind {
@@ -55,14 +62,14 @@ impl LoweredObjectKind {
     pub fn start(&self) -> &LoweredEvent {
         match self {
             Self::Tap { event } | Self::Mine { event } => event,
-            Self::Hold { start, .. } => start,
+            Self::Hold { start, .. } | Self::MineHold { start, .. } => start,
         }
     }
 
     /// Return a hold's tail event, or `None` for taps and mines.
     pub fn end(&self) -> Option<&LoweredEvent> {
         match self {
-            Self::Hold { end, .. } => Some(end),
+            Self::Hold { end, .. } | Self::MineHold { end, .. } => Some(end),
             Self::Tap { .. } | Self::Mine { .. } => None,
         }
     }
@@ -156,6 +163,9 @@ pub struct LoweredTargetChart {
     pub scroll: Option<LoweredScrollMap>,
     /// Lowered preview event when preview was present in source media.
     pub preview_time: Option<LoweredEvent>,
+    /// Optional features retained by the target, still in core units. `scroll`
+    /// is present only when it cannot be expressed as [`Self::scroll`].
+    pub features: Features,
 }
 
 impl LoweredTargetChart {
@@ -191,7 +201,7 @@ impl LoweredTargetChart {
                     start.original_time,
                     end.original_time,
                 )),
-                LoweredObjectKind::Mine { .. } => None,
+                LoweredObjectKind::Mine { .. } | LoweredObjectKind::MineHold { .. } => None,
             })
             .collect()
     }
@@ -268,6 +278,8 @@ pub struct LoweringContext<'a> {
     canonical_objects: Vec<ChartObject>,
     canonical_timing: Vec<TimingPoint>,
     canonical_scroll: Vec<ScrollPoint>,
+    scroll: Option<ScrollMap>,
+    scroll_path: &'static str,
     object_indices: BTreeMap<u64, usize>,
     timing_indices: BTreeMap<i64, usize>,
     scroll_indices: BTreeMap<i64, usize>,
@@ -296,8 +308,11 @@ impl<'a> LoweringContext<'a> {
             .enumerate()
             .map(|(index, point)| (point.at.get(), index))
             .collect();
-        let mut canonical_scroll = chart
-            .scroll
+        let (scroll, scroll_path) = match &chart.features.scroll {
+            Some(advanced) => (advanced.as_basic(), ".features.scroll.default"),
+            None => (chart.scroll.clone(), ".scroll"),
+        };
+        let mut canonical_scroll = scroll
             .as_ref()
             .map_or_else(Vec::new, |scroll| scroll.points.clone());
         canonical_scroll.sort_by_key(|point| point.at);
@@ -315,6 +330,8 @@ impl<'a> LoweringContext<'a> {
             canonical_objects,
             canonical_timing,
             canonical_scroll,
+            scroll,
+            scroll_path,
             object_indices,
             timing_indices,
             scroll_indices,
@@ -327,7 +344,7 @@ impl<'a> LoweringContext<'a> {
     ///
     /// Returns [`EmitFailure`] containing every canonical target error diagnostic.
     pub fn run(mut self) -> Result<Lowering, EmitFailure> {
-        if !self.descriptor.accepts_key_count(self.chart.key_count) {
+        if !self.descriptor.accepts_chart_keys(self.chart) {
             self.diagnostics.push(target_error(
                 self.descriptor.id.clone(),
                 "E_TARGET_KEY_COUNT",
@@ -341,6 +358,17 @@ impl<'a> LoweringContext<'a> {
 
         let objects = self.lower_objects();
         let timing = self.lower_timing();
+        let (mut features, losses) = crate::feature::retain_features(self.descriptor, self.chart);
+        for loss in losses {
+            self.record_loss(loss);
+        }
+        features.retain_objects(&objects.iter().map(|object| object.id).collect());
+        features.scroll = self.resolve_advanced_scroll();
+        if let Some(scroll) = &mut features.scroll {
+            scroll
+                .object_groups
+                .retain(|id, _| objects.iter().any(|object| object.id == *id));
+        }
         let scroll = self.lower_scroll();
 
         if objects.is_empty() && !self.descriptor.allow_empty {
@@ -378,6 +406,7 @@ impl<'a> LoweringContext<'a> {
                     timing,
                     scroll,
                     preview_time,
+                    features,
                 },
                 diagnostics: self.diagnostics,
                 report: self.report,
@@ -394,7 +423,7 @@ impl<'a> LoweringContext<'a> {
             let mut ids = Vec::new();
             let mut locations = Vec::new();
             for (index, object) in self.canonical_objects.clone().iter().enumerate() {
-                if matches!(object.kind, ObjectKind::Mine { .. }) {
+                if object.kind.is_mine() {
                     ids.push(object.id);
                     locations.push(Self::object_location(
                         object,
@@ -426,9 +455,7 @@ impl<'a> LoweringContext<'a> {
 
         let mut lowered = Vec::new();
         for (index, object) in self.canonical_objects.clone().iter().enumerate() {
-            if matches!(object.kind, ObjectKind::Mine { .. })
-                && !self.descriptor.supports_mines_natively()
-            {
+            if object.kind.is_mine() && !self.descriptor.supports_mines_natively() {
                 if drop_mines {
                     continue;
                 }
@@ -446,7 +473,7 @@ impl<'a> LoweringContext<'a> {
             let capability = match object.kind {
                 ObjectKind::Tap { .. } => ObjectKindCapability::Tap,
                 ObjectKind::Hold { .. } => ObjectKindCapability::Hold,
-                ObjectKind::Mine { .. } => ObjectKindCapability::Mine,
+                ObjectKind::Mine { .. } | ObjectKind::MineHold { .. } => ObjectKindCapability::Mine,
             };
             if !(self.descriptor.object_kinds.contains(&capability)
                 || capability == ObjectKindCapability::Mine && drop_mines)
@@ -478,6 +505,10 @@ impl<'a> LoweringContext<'a> {
                 ObjectKind::Hold {
                     start: start_us,
                     end: end_us,
+                }
+                | ObjectKind::MineHold {
+                    start: start_us,
+                    end: end_us,
                 } => {
                     let start = self.lower_object_event(
                         SourceRef::Object(object.id),
@@ -490,7 +521,24 @@ impl<'a> LoweringContext<'a> {
                         Self::object_location(object, index, *end_us, ".kind.end_us"),
                     );
                     match (start, end) {
-                        (Some(start), Some(end)) => Some(LoweredObjectKind::Hold { start, end }),
+                        (Some(start), Some(end)) if object.kind.is_hold() => {
+                            Some(LoweredObjectKind::Hold { start, end })
+                        }
+                        (Some(start), Some(end)) => {
+                            if end.lowered_time.integer() <= start.lowered_time.integer() {
+                                self.diagnostics.push(target_error_at(
+                                    self.descriptor.id.clone(),
+                                    "E_TARGET_HOLD_DURATION",
+                                    format!(
+                                        "mine {} has non-positive duration after lowering",
+                                        object.id
+                                    ),
+                                    Self::object_location(object, index, *end_us, ".kind.end_us"),
+                                    Vec::new(),
+                                ));
+                            }
+                            Some(LoweredObjectKind::MineHold { start, end })
+                        }
                         _ => None,
                     }
                 }
@@ -585,6 +633,21 @@ impl<'a> LoweringContext<'a> {
                 return None;
             }
         };
+        if let Some(range) = self.descriptor.beat_length_range {
+            let beat_length_ms = rational_div_i128(point.beat_length.as_rational(), 1000);
+            if !beat_length_ms.is_ok_and(|value| range.contains(value)) {
+                self.diagnostics.push(target_error_at(
+                    self.descriptor.id.clone(),
+                    "E_TARGET_NUMERIC_RANGE",
+                    format!(
+                        "beat length {} us is outside {}..={} ms, which the game would silently limit",
+                        point.beat_length, range.min, range.max
+                    ),
+                    metadata_location(format!(".timing[{index}].beat_length_us"), Some(point.at)),
+                    Vec::new(),
+                ));
+            }
+        }
         match LoweredNumber::lower_positive(
             &exact,
             self.descriptor.tempo_precision,
@@ -647,7 +710,7 @@ impl<'a> LoweringContext<'a> {
     // Keep effective-event lowering, source attribution and retained points in one ordered pass.
     #[allow(clippy::too_many_lines)]
     fn lower_scroll(&mut self) -> Option<LoweredScrollMap> {
-        let original = self.chart.scroll.clone()?;
+        let original = self.scroll.clone()?;
         if !self.descriptor.supports_scroll_natively() {
             let locations = self.scroll_loss_locations();
             if self.loss_policy.permits(LossCategory::DropScroll) {
@@ -661,7 +724,7 @@ impl<'a> LoweringContext<'a> {
                     Severity::Warning,
                     "W_DROP_SCROLL",
                     "dropped the explicit ScrollMap because the target has no native scroll semantics",
-                    Some(metadata_location(".scroll", None)),
+                    Some(metadata_location(self.scroll_path, None)),
                     locations,
                 ));
             } else {
@@ -670,7 +733,7 @@ impl<'a> LoweringContext<'a> {
                     Severity::Error,
                     "E_TARGET_SCROLL",
                     "target rejects every explicit ScrollMap and DropScroll was not allowed",
-                    Some(metadata_location(".scroll", None)),
+                    Some(metadata_location(self.scroll_path, None)),
                     locations,
                 ));
             }
@@ -686,7 +749,10 @@ impl<'a> LoweringContext<'a> {
                     self.push_quantize_error(
                         &error,
                         true,
-                        metadata_location(format!(".scroll.points[{index}].at_us"), Some(point.at)),
+                        metadata_location(
+                            format!("{}.points[{index}].at_us", self.scroll_path),
+                            Some(point.at),
+                        ),
                     );
                 }
             }
@@ -695,20 +761,20 @@ impl<'a> LoweringContext<'a> {
             return None;
         }
 
-        let exact = match effective_scroll(self.chart) {
-            Ok(Some(events)) => events,
-            Ok(None) => unreachable!("scroll was present"),
+        let exact = match crate::exact_effective_scroll(&self.chart.timing, &original) {
+            Ok(events) => events,
             Err(error) => {
                 self.diagnostics.push(target_error_at(
                     self.descriptor.id.clone(),
                     "E_TARGET_NUMERIC_RANGE",
                     error.to_string(),
-                    metadata_location(".scroll", None),
+                    metadata_location(self.scroll_path, None),
                     Vec::new(),
                 ));
                 return None;
             }
         };
+        let exact = self.limit_scroll(exact);
         let mut effective = Vec::new();
         let mut points = Vec::new();
         for event in &exact {
@@ -767,6 +833,135 @@ impl<'a> LoweringContext<'a> {
         })
     }
 
+    fn record_loss(&mut self, loss: crate::LossRecord) {
+        let mut diagnostic = target_warning(
+            self.descriptor.id.clone(),
+            loss.category.warning_code(),
+            format!(
+                "{} chart value(s) have no equivalent in this target ({})",
+                loss.locations.len(),
+                loss.category.as_str()
+            ),
+        );
+        diagnostic.related.clone_from(&loss.locations);
+        self.diagnostics.push(diagnostic);
+        self.report.losses.push(loss);
+    }
+
+    /// Return v1.1 scroll the target supports. Unsupported scroll is reduced to
+    /// a plain map, dropped, or rejected according to the loss policy.
+    fn resolve_advanced_scroll(&mut self) -> Option<bmir_core::features::AdvancedScroll> {
+        let advanced = self.chart.features.scroll.as_ref()?;
+        if self.scroll.is_some() {
+            return None;
+        }
+        let has = |feature| self.descriptor.features.contains(&feature);
+        let grouped = advanced.has_groups() && !has(crate::Feature::ScrollGroups);
+        let factors = advanced.has_speed_factors() && !has(crate::Feature::SpeedFactors);
+        let signed = advanced.has_non_positive() && !has(crate::Feature::SignedScroll);
+        if !grouped && !factors && !signed {
+            return Some(advanced.clone());
+        }
+        if !grouped
+            && !factors
+            && self.descriptor.scroll_multiplier_range.is_some()
+            && self.loss_policy.permits(LossCategory::ClampScroll)
+        {
+            // Far below every supported minimum, so limit_scroll reports it.
+            let tiny = Rational::new(1, 1_000_000_000_000).expect("nonzero denominator");
+            let mut positive = advanced.clone();
+            let track = &mut positive.default;
+            for value in std::iter::once(&mut track.initial_multiplier)
+                .chain(track.points.iter_mut().map(|point| &mut point.multiplier))
+            {
+                if !value.is_positive() {
+                    *value = tiny;
+                }
+            }
+            self.scroll = positive.as_basic();
+            self.canonical_scroll = self
+                .scroll
+                .as_ref()
+                .map_or_else(Vec::new, |scroll| scroll.points.clone());
+            self.canonical_scroll.sort_by_key(|point| point.at);
+            self.scroll_indices = self
+                .canonical_scroll
+                .iter()
+                .enumerate()
+                .map(|(index, point)| (point.at.get(), index))
+                .collect();
+            return None;
+        }
+        let location = metadata_location(".features.scroll", None);
+        if self.loss_policy.permits(LossCategory::DropScroll) {
+            self.record_loss(crate::LossRecord {
+                category: LossCategory::DropScroll,
+                object_ids: Vec::new(),
+                locations: vec![location],
+            });
+        } else {
+            let mut missing = Vec::new();
+            if grouped {
+                missing.push("scroll groups");
+            }
+            if factors {
+                missing.push("speed factors");
+            }
+            if signed {
+                missing.push("zero or negative multipliers");
+            }
+            self.diagnostics.push(target_error_at(
+                self.descriptor.id.clone(),
+                "E_TARGET_SCROLL",
+                format!("target does not support {}", missing.join(", ")),
+                location,
+                Vec::new(),
+            ));
+        }
+        None
+    }
+
+    /// Reject, or with permission clamp, multipliers the game would limit.
+    fn limit_scroll(
+        &mut self,
+        mut events: Vec<crate::EffectiveScrollEvent>,
+    ) -> Vec<crate::EffectiveScrollEvent> {
+        let Some(range) = self.descriptor.scroll_multiplier_range else {
+            return events;
+        };
+        let clamp = self.loss_policy.permits(LossCategory::ClampScroll);
+        let mut clamped = Vec::new();
+        for event in &mut events {
+            if range.contains(event.multiplier) {
+                continue;
+            }
+            let location = self.source_location(&event.sources[0]);
+            if clamp {
+                event.multiplier = range.clamp(event.multiplier);
+                clamped.push(location);
+            } else {
+                self.diagnostics.push(target_error_at(
+                    self.descriptor.id.clone(),
+                    "E_TARGET_NUMERIC_RANGE",
+                    format!(
+                        "effective scroll multiplier {} is outside {}..={}, which the game would silently limit; ClampScroll was not allowed",
+                        event.multiplier, range.min, range.max
+                    ),
+                    location,
+                    Vec::new(),
+                ));
+            }
+        }
+        if !clamped.is_empty() {
+            self.record_loss(crate::LossRecord {
+                category: LossCategory::ClampScroll,
+                object_ids: Vec::new(),
+                locations: clamped,
+            });
+        }
+        events
+    }
+
     fn validate_objects(&mut self, objects: &[LoweredObject]) {
         let intervals: Vec<_> = objects
             .iter()
@@ -787,7 +982,7 @@ impl<'a> LoweringContext<'a> {
                         _ => None,
                     }
                 }
-                LoweredObjectKind::Mine { .. } => None,
+                LoweredObjectKind::Mine { .. } | LoweredObjectKind::MineHold { .. } => None,
             })
             .collect();
         for issue in validate_playable_intervals(&intervals) {
@@ -934,7 +1129,8 @@ impl<'a> LoweringContext<'a> {
             SourceRef::ScrollPoint(time) => {
                 vec![metadata_location(
                     format!(
-                        ".scroll.points[{}].at_us",
+                        "{}.points[{}].at_us",
+                        self.scroll_path,
                         self.scroll_indices.get(&time.get()).copied().unwrap_or(0)
                     ),
                     Some(*time),
@@ -966,12 +1162,19 @@ impl<'a> LoweringContext<'a> {
 
     fn scroll_loss_locations(&self) -> Vec<Location> {
         let mut locations = vec![
-            metadata_location(".scroll.reference_beat_length_us", None),
-            metadata_location(".scroll.initial_multiplier", None),
+            metadata_location(
+                if self.scroll_path == ".scroll" {
+                    ".scroll.reference_beat_length_us"
+                } else {
+                    ".features.scroll.reference_beat_length_us"
+                },
+                None,
+            ),
+            metadata_location(format!("{}.initial_multiplier", self.scroll_path), None),
         ];
         for (index, point) in self.canonical_scroll.clone().iter().enumerate() {
             locations.push(metadata_location(
-                format!(".scroll.points[{index}]"),
+                format!("{}.points[{index}]", self.scroll_path),
                 Some(point.at),
             ));
         }

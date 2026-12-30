@@ -7,6 +7,7 @@
 //! host I/O and never serializes the normalized replay clone.
 
 mod backend;
+mod features;
 mod model;
 mod runtime;
 
@@ -16,7 +17,8 @@ pub use backend::{
 };
 pub use bmir_target::QuaverOptions;
 pub use model::{
-    GameMode, HitObject, HitObjectType, QuaDocument, QuaEncodeError, SliderVelocity, TimeSignature,
-    TimingPoint, serialize_qua_document,
+    Bookmark, CustomAudioSample, EditorLayer, GameMode, HitObject, HitObjectType, KeySound,
+    QuaDocument, QuaEncodeError, ScrollGroup, SliderVelocity, SoundEffect, TimeSignature,
+    TimingGroup, TimingPoint, serialize_qua_document,
 };
 pub use runtime::{NormalizationError, NormalizationReplay, get_common_bpm, replay_normalization};

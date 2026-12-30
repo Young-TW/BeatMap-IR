@@ -1,40 +1,77 @@
-//! `OverKey` compatibility lowering for 4K/7K osu!mania v14 files.
+//! `OverKey` compatibility targets.
 //!
-//! This crate is a policy adapter, not another `.osu` encoder. It enforces
-//! `OverKey`'s playable subset before handing a target-local model to
-//! [`bmir_osu`]'s pure lane and format utilities. Explicit BMIR scroll maps and
-//! mines are rejected unless their respective loss categories are enabled.
+//! `OverKey` reads `.osu` and `.qua` files, so this crate contains no encoder.
+//! It only describes which part of each format `OverKey` actually applies.
 #![forbid(unsafe_code)]
 
-mod lowering;
 mod target;
 
-pub use target::{OverKeyTarget, check, emit};
-
-use std::collections::BTreeSet;
+pub use target::{OverKeyQuaTarget, OverKeyTarget, check, emit};
 
 use bmir_target::{
-    ControlTimePrecision, KeyCountPredicate, NumericPrecision, ObjectKindCapability,
-    ScrollCapability, TargetDescriptor, TargetId,
+    Feature, KeyCountPredicate, ObjectKindCapability, Target, TargetDescriptor, TargetId,
 };
 
-/// Stable target/profile identifier for the current `OverKey` compatibility
-/// contract (`OverKey` fb73e7e).
+/// The `OverKey` revision this contract was checked against.
+pub const OVERKEY_REVISION: &str = "5a1ada6";
+
+/// Stable identifier of the `.osu` based target.
 pub const OVERKEY_OSU_V1: &str = "overkey-osu-v1";
 
-/// Constructs a fresh descriptor. The key predicate is deliberately an
-/// explicit set: 5K and 6K are not playable in current `OverKey` even though its
-/// low-level parser can calculate their columns.
+/// Stable identifier of the `.qua` based target.
+pub const OVERKEY_QUA_V1: &str = "overkey-qua-v1";
+
+fn restrict(
+    mut descriptor: TargetDescriptor,
+    name: &str,
+    features: impl IntoIterator<Item = Feature>,
+) -> TargetDescriptor {
+    descriptor.id = TargetId::from(name);
+    name.clone_into(&mut descriptor.name);
+    name.clone_into(&mut descriptor.profile);
+    "2".clone_into(&mut descriptor.backend_version);
+    descriptor.key_count = KeyCountPredicate::range(1, 10);
+    descriptor.object_kinds = [ObjectKindCapability::Tap, ObjectKindCapability::Hold].into();
+    descriptor.features = features.into_iter().collect();
+    descriptor.known_extensions.clear();
+    descriptor
+}
+
+/// Constructs a fresh descriptor for [`OVERKEY_OSU_V1`].
 #[must_use]
 pub fn descriptor() -> TargetDescriptor {
-    TargetDescriptor::v1(
-        TargetId::from(OVERKEY_OSU_V1),
-        bmir_target::TargetBackend::OverKey,
-        "osu",
-        KeyCountPredicate::ExplicitSet(BTreeSet::from([4, 7])),
-        [ObjectKindCapability::Tap, ObjectKindCapability::Hold],
-        ScrollCapability::Unsupported,
-        ControlTimePrecision::FiniteF64Milliseconds,
-        NumericPrecision::FiniteF64,
-    )
+    let mut descriptor = restrict(
+        bmir_osu::OsuBackend::new().descriptor().clone(),
+        OVERKEY_OSU_V1,
+        [
+            Feature::UnicodeMetadata,
+            Feature::Difficulty,
+            Feature::HitsoundFlags,
+            Feature::SoundBanks,
+            Feature::KeySound,
+        ],
+    );
+    descriptor.backend = bmir_target::TargetBackend::OverKey;
+    descriptor
+}
+
+/// Constructs a fresh descriptor for [`OVERKEY_QUA_V1`]. `OverKey` counts the
+/// scratch lane as one of its 1 to 10 keys.
+#[must_use]
+pub fn qua_descriptor() -> TargetDescriptor {
+    let mut descriptor = restrict(
+        bmir_quaver::QuaverBackend::new().descriptor().clone(),
+        OVERKEY_QUA_V1,
+        [
+            Feature::ScratchLast,
+            Feature::SignedScroll,
+            Feature::SpeedFactors,
+            Feature::ScrollGroups,
+            Feature::HitsoundFlags,
+            Feature::KeySound,
+            Feature::MultipleKeySounds,
+        ],
+    );
+    descriptor.scratch_is_extra_key = false;
+    descriptor
 }

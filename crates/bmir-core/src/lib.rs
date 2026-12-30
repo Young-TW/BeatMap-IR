@@ -9,6 +9,9 @@ pub mod codec;
 mod diagnostic;
 mod error;
 pub mod extension;
+pub mod features;
+mod features_codec;
+mod features_validation;
 mod json;
 mod model;
 mod output_path;
@@ -28,6 +31,7 @@ pub use error::{ReadError, ReadErrorKind, WriteError};
 pub use extension::{
     ExtensionKey, ExtensionKeyError, ExtensionMap, ExtensionValue, JsonNumberError, JsonNumberToken,
 };
+pub use features::Features;
 pub use model::{
     AssetRef, Chart, ChartObject, FormatTag, FormatVersion, KeyCount, KeyCountError, Lane, Media,
     Metadata, ObjectId, ObjectKind, ScrollMap, ScrollPoint, Time, TimingPoint, Version,

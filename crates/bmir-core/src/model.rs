@@ -1,6 +1,6 @@
 //! BMIR v1 semantic model. No target-specific fields or floating point values.
 
-use crate::{ExtensionMap, PositiveRational, Rational};
+use crate::{ExtensionMap, Features, PositiveRational, Rational};
 use core::{
     cmp::Ordering,
     fmt,
@@ -209,14 +209,16 @@ pub type Version = FormatVersion;
 
 impl FormatVersion {
     pub const V1_0: Self = Self { major: 1, minor: 0 };
-    pub const SUPPORTED: Self = Self::V1_0;
+    pub const V1_1: Self = Self { major: 1, minor: 1 };
+    /// The newest version this library reads and writes.
+    pub const SUPPORTED: Self = Self::V1_1;
 
     pub const fn new(major: u64, minor: u64) -> Self {
         Self { major, minor }
     }
 
     pub const fn is_supported(self) -> bool {
-        self.major == Self::SUPPORTED.major && self.minor == Self::SUPPORTED.minor
+        self.major == Self::SUPPORTED.major && self.minor <= Self::SUPPORTED.minor
     }
 }
 
@@ -346,9 +348,21 @@ impl ScrollPoint {
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ObjectKind {
-    Tap { at: Time },
-    Hold { start: Time, end: Time },
-    Mine { at: Time },
+    Tap {
+        at: Time,
+    },
+    Hold {
+        start: Time,
+        end: Time,
+    },
+    Mine {
+        at: Time,
+    },
+    /// A mine which stays active from `start` to `end` (v1.1).
+    MineHold {
+        start: Time,
+        end: Time,
+    },
 }
 
 impl ObjectKind {
@@ -356,7 +370,7 @@ impl ObjectKind {
     pub const fn start_time(&self) -> Time {
         match self {
             Self::Tap { at } | Self::Mine { at } => *at,
-            Self::Hold { start, .. } => *start,
+            Self::Hold { start, .. } | Self::MineHold { start, .. } => *start,
         }
     }
 
@@ -364,7 +378,7 @@ impl ObjectKind {
     pub const fn end_time(&self) -> Time {
         match self {
             Self::Tap { at } | Self::Mine { at } => *at,
-            Self::Hold { end, .. } => *end,
+            Self::Hold { end, .. } | Self::MineHold { end, .. } => *end,
         }
     }
 
@@ -377,7 +391,7 @@ impl ObjectKind {
     }
 
     pub const fn is_mine(&self) -> bool {
-        matches!(self, Self::Mine { .. })
+        matches!(self, Self::Mine { .. } | Self::MineHold { .. })
     }
 }
 
@@ -436,10 +450,24 @@ pub struct Chart {
     pub timing: Vec<TimingPoint>,
     pub scroll: Option<ScrollMap>,
     pub objects: Vec<ChartObject>,
+    /// Optional v1.1 data; empty in a v1.0 chart.
+    pub features: Features,
     pub extensions: ExtensionMap,
 }
 
 impl Chart {
+    /// Raises the version to 1.1 when the chart uses v1.1-only data.
+    pub fn update_version(&mut self) {
+        if !self.features.is_empty()
+            || self
+                .objects
+                .iter()
+                .any(|object| matches!(object.kind, ObjectKind::MineHold { .. }))
+        {
+            self.version = FormatVersion::V1_1;
+        }
+    }
+
     pub fn new(key_count: KeyCount, timing: Vec<TimingPoint>) -> Self {
         Self {
             format: FormatTag::Bmir,
@@ -450,6 +478,7 @@ impl Chart {
             timing,
             scroll: None,
             objects: Vec::new(),
+            features: Features::default(),
             extensions: ExtensionMap::new(),
         }
     }

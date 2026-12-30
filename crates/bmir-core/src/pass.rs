@@ -193,6 +193,11 @@ pub fn mirror(chart: &Chart, options: &PassOptions) -> Result<PassOutput, PassFa
     for object in &mut output.objects {
         object.lane = Lane(chart.key_count.get() - 1 - object.lane.get());
     }
+    let layout = &mut output.features.layout;
+    layout.stages.reverse();
+    layout.scratch_lane = layout
+        .scratch_lane
+        .map(|lane| Lane(chart.key_count.get() - 1 - lane.get()));
     finish(output, prepared.extension_diagnostics, &id)
 }
 
@@ -260,6 +265,13 @@ pub fn remap_lanes(
         object.lane = lanes[usize::try_from(object.lane.get())
             .expect("u32 always fits usize on supported targets")];
     }
+    let layout = &mut output.features.layout;
+    if output_key_count != chart.key_count {
+        layout.stages.clear();
+    }
+    if let Some(lane) = &mut layout.scratch_lane {
+        *lane = lanes[lane.get() as usize];
+    }
     // Post-transform core validation detects every many-to-one playable
     // collision and includes all related ObjectIds.
     finish(output, prepared.extension_diagnostics, &id)
@@ -315,6 +327,8 @@ where
         }
         !remove
     });
+    let retained = output.objects.iter().map(|object| object.id).collect();
+    output.features.retain_objects(&retained);
     dropped.sort_unstable();
     dropped.dedup();
     let mut diagnostics = prepared.extension_diagnostics;
@@ -390,7 +404,7 @@ pub fn shift_time(
     }
     for (index, object) in chart.canonical_objects().into_iter().enumerate() {
         check(object.start_time(), object_path_location(index, object));
-        if object.kind.is_hold() {
+        if object.end_time() != object.start_time() {
             let mut location = object_path_location(index, object).with_time(object.end_time());
             location.json_path = Some(format!("$.objects[{index}].kind.end_us"));
             check(object.end_time(), location);
@@ -414,6 +428,16 @@ pub fn shift_time(
     }
 
     let mut output = prepared.chart;
+    if let Err(time) = output.features.shift(delta) {
+        return Err(PassFailure::new(vec![
+            Diagnostic::error(
+                DiagnosticSource::Pass(id),
+                codes::E_BMIR_NUMERIC_RANGE,
+                format!("shifting feature time {time} by {delta} microseconds exceeds the signed i64 Time range"),
+            )
+            .with_location(Location::new().with_time(time).with_json_path("$.features")),
+        ]));
+    }
     if let Some(preview) = &mut output.media.preview_time {
         *preview = preview.checked_add(delta).expect("range checked above");
     }
@@ -430,7 +454,7 @@ pub fn shift_time(
             ObjectKind::Tap { at } | ObjectKind::Mine { at } => {
                 *at = at.checked_add(delta).expect("range checked above");
             }
-            ObjectKind::Hold { start, end } => {
+            ObjectKind::Hold { start, end } | ObjectKind::MineHold { start, end } => {
                 *start = start.checked_add(delta).expect("range checked above");
                 *end = end.checked_add(delta).expect("range checked above");
             }

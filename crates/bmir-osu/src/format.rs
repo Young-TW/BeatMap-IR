@@ -18,6 +18,33 @@ pub struct OsuFile {
     pub background: Option<OsuBackground>,
     pub timing_points: Vec<OsuTimingPoint>,
     pub hit_objects: Vec<OsuHitObject>,
+    pub extras: OsuExtras,
+}
+
+/// Optional settings. The default value writes nothing.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OsuExtras {
+    pub lead_in_ms: Option<i32>,
+    /// Countdown speed (`0..=3`) and offset in beats.
+    pub countdown: Option<(u8, u32)>,
+    pub special_style: bool,
+    pub epilepsy_warning: bool,
+    pub bookmarks_ms: Vec<i32>,
+    pub beatmap_id: Option<u64>,
+    pub beatmap_set_id: Option<u64>,
+    /// Start time and flattened filename.
+    pub video: Option<(i32, String)>,
+    pub breaks_ms: Vec<(i32, i32)>,
+    /// Raw storyboard lines with flattened filenames.
+    pub storyboard: Vec<String>,
+    pub sound_events: Vec<OsuSoundEvent>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OsuSoundEvent {
+    pub time_ms: i32,
+    pub filename: String,
+    pub volume: u8,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,13 +108,28 @@ pub struct OsuTimingPoint {
     pub beat_length_ms: f64,
     pub meter: u16,
     pub uninherited: bool,
+    /// Bit 0 enables kiai; bit 3 omits the first barline.
+    pub effects: u8,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OsuHitObject {
     pub x: u16,
     pub start_time_ms: i32,
     pub kind: OsuHitObjectKind,
+    /// Bits 0..=3: normal, whistle, finish, clap.
+    pub hitsound: u8,
+    pub sample: OsuHitSample,
+}
+
+/// The `normalSet:additionSet:index:volume:filename` suffix of an object.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OsuHitSample {
+    pub normal_set: u8,
+    pub addition_set: u8,
+    pub index: u32,
+    pub volume: u8,
+    pub filename: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +164,8 @@ pub enum OsuEncodeError {
     HitObjectX { index: usize },
     #[error("hit object {index} has a negative start time")]
     HitObjectTime { index: usize },
+    #[error("a storyboard line contains a line break or is not an event")]
+    Storyboard,
     #[error("hold object {index} has end time not greater than its start")]
     HoldDuration { index: usize },
 }
@@ -156,6 +200,7 @@ pub fn encode_osu_file_string(file: &OsuFile) -> Result<String, OsuEncodeError> 
         &file.general.preview_time_ms.to_string(),
     );
     out.push_str("Mode: 3\n");
+    push_settings(&mut out, &file.extras);
 
     out.push_str("\n[Metadata]\n");
     push_key_value(&mut out, "Title", &file.metadata.title);
@@ -166,6 +211,14 @@ pub fn encode_osu_file_string(file: &OsuFile) -> Result<String, OsuEncodeError> 
     push_key_value(&mut out, "Version", &file.metadata.version);
     push_key_value(&mut out, "Source", &file.metadata.source);
     push_key_value(&mut out, "Tags", &file.metadata.tags);
+    for (key, value) in [
+        ("BeatmapID", file.extras.beatmap_id),
+        ("BeatmapSetID", file.extras.beatmap_set_id),
+    ] {
+        if let Some(value) = value {
+            push_key_value(&mut out, key, &value.to_string());
+        }
+    }
 
     out.push_str("\n[Difficulty]\n");
     push_key_value(
@@ -184,10 +237,13 @@ pub fn encode_osu_file_string(file: &OsuFile) -> Result<String, OsuEncodeError> 
         &format_tenths(file.difficulty.overall_difficulty_tenths),
     );
 
-    if let Some(background) = &file.background {
-        out.push_str("\n[Events]\n0,0,\"");
-        out.push_str(&background.filename);
-        out.push_str("\",0,0\n");
+    let events = event_lines(file);
+    if !events.is_empty() {
+        out.push_str("\n[Events]\n");
+        for line in events {
+            out.push_str(&line);
+            out.push('\n');
+        }
     }
 
     out.push_str("\n[TimingPoints]\n");
@@ -199,31 +255,90 @@ pub fn encode_osu_file_string(file: &OsuFile) -> Result<String, OsuEncodeError> 
         write!(&mut out, "{}", point.meter).expect("writing to String cannot fail");
         out.push_str(",1,0,100,");
         out.push(if point.uninherited { '1' } else { '0' });
-        out.push_str(",0\n");
+        writeln!(&mut out, ",{}", point.effects).expect("writing to String cannot fail");
     }
 
     out.push_str("\n[HitObjects]\n");
     for object in &file.hit_objects {
-        write!(
-            &mut out,
-            "{},{},{},",
-            object.x, DEFAULT_Y, object.start_time_ms
-        )
-        .expect("writing to String cannot fail");
-        match object.kind {
-            OsuHitObjectKind::Tap => {
-                write!(&mut out, "{TAP_TYPE}").expect("writing to String cannot fail");
-                out.push_str(",0,0:0:0:0:\n");
-            }
-            OsuHitObjectKind::Hold { end_time_ms } => {
-                write!(&mut out, "{HOLD_TYPE}").expect("writing to String cannot fail");
-                write!(&mut out, ",0,{end_time_ms}").expect("writing to String cannot fail");
-                out.push_str(":0:0:0:0:\n");
-            }
-        }
+        push_object(&mut out, object);
     }
 
     Ok(out)
+}
+
+fn push_settings(out: &mut String, extras: &OsuExtras) {
+    for (key, value) in [
+        ("AudioLeadIn", extras.lead_in_ms.map(i64::from)),
+        (
+            "Countdown",
+            extras.countdown.map(|(speed, _)| i64::from(speed)),
+        ),
+        (
+            "CountdownOffset",
+            extras.countdown.map(|(_, offset)| i64::from(offset)),
+        ),
+        ("SpecialStyle", extras.special_style.then_some(1)),
+        ("EpilepsyWarning", extras.epilepsy_warning.then_some(1)),
+    ] {
+        if let Some(value) = value {
+            push_general_key_value(out, key, &value.to_string());
+        }
+    }
+
+    if !extras.bookmarks_ms.is_empty() {
+        let bookmarks: Vec<_> = extras.bookmarks_ms.iter().map(i32::to_string).collect();
+        out.push_str("\n[Editor]\n");
+        push_general_key_value(out, "Bookmarks", &bookmarks.join(","));
+    }
+}
+
+fn push_object(out: &mut String, object: &OsuHitObject) {
+    let OsuHitObject {
+        x,
+        start_time_ms,
+        kind,
+        hitsound,
+        sample,
+    } = object;
+    let start = match kind {
+        OsuHitObjectKind::Tap => {
+            format!("{x},{DEFAULT_Y},{start_time_ms},{TAP_TYPE},{hitsound},")
+        }
+        OsuHitObjectKind::Hold { end_time_ms } => {
+            format!("{x},{DEFAULT_Y},{start_time_ms},{HOLD_TYPE},{hitsound},{end_time_ms}:")
+        }
+    };
+    out.push_str(&start);
+    let sample = format!(
+        "{}:{}:{}:{}:{}\n",
+        sample.normal_set, sample.addition_set, sample.index, sample.volume, sample.filename
+    );
+    out.push_str(&sample);
+}
+
+fn event_lines(file: &OsuFile) -> Vec<String> {
+    let extras = &file.extras;
+    let mut lines = Vec::new();
+    if let Some(background) = &file.background {
+        lines.push(format!("0,0,\"{}\",0,0", background.filename));
+    }
+    if let Some((start, filename)) = &extras.video {
+        lines.push(format!("Video,{start},\"{filename}\""));
+    }
+    lines.extend(
+        extras
+            .breaks_ms
+            .iter()
+            .map(|(start, end)| format!("2,{start},{end}")),
+    );
+    lines.extend(extras.storyboard.iter().cloned());
+    lines.extend(extras.sound_events.iter().map(|event| {
+        format!(
+            "Sample,{},0,\"{}\",{}",
+            event.time_ms, event.filename, event.volume
+        )
+    }));
+    lines
 }
 
 /// Deterministic shortest-roundtrip formatting used by both timing fields.
@@ -249,6 +364,21 @@ fn validate_file(file: &OsuFile) -> Result<(), OsuEncodeError> {
         validate_asset("background", &background.filename, false)?;
     }
 
+    if let Some((_, filename)) = &file.extras.video {
+        validate_asset("video", filename, false)?;
+    }
+    for event in &file.extras.sound_events {
+        validate_asset("sound event", &event.filename, false)?;
+    }
+    for object in &file.hit_objects {
+        validate_asset("hit sample", &object.sample.filename, true)?;
+    }
+    if file.extras.storyboard.iter().any(|line| {
+        line.trim().is_empty() || line.starts_with('[') || line.chars().any(char::is_control)
+    }) {
+        return Err(OsuEncodeError::Storyboard);
+    }
+
     if file.general.preview_time_ms < -1 {
         return Err(OsuEncodeError::PreviewTime);
     }
@@ -271,7 +401,7 @@ fn validate_file(file: &OsuFile) -> Result<(), OsuEncodeError> {
         if !point.time_ms.is_finite() {
             return Err(OsuEncodeError::NonFiniteTimingTime { index });
         }
-        if !(0.0..=f64::from(i32::MAX)).contains(&point.time_ms) {
+        if point.time_ms.abs() > f64::from(i32::MAX) {
             return Err(OsuEncodeError::TimingTimeRange { index });
         }
         if !point.beat_length_ms.is_finite() {
@@ -385,19 +515,25 @@ mod tests {
                 beat_length_ms: 500.0,
                 meter: 4,
                 uninherited: true,
+                effects: 0,
             }],
             hit_objects: vec![
                 OsuHitObject {
                     x: 64,
                     start_time_ms: 0,
                     kind: OsuHitObjectKind::Tap,
+                    hitsound: 0,
+                    sample: OsuHitSample::default(),
                 },
                 OsuHitObject {
                     x: 192,
                     start_time_ms: 1500,
                     kind: OsuHitObjectKind::Hold { end_time_ms: 3000 },
+                    hitsound: 0,
+                    sample: OsuHitSample::default(),
                 },
             ],
+            extras: OsuExtras::default(),
         }
     }
 
@@ -490,7 +626,9 @@ mod tests {
         ));
         file.timing_points[0].time_ms = -0.0;
         assert!(encode_osu_file(&file).is_ok());
-        file.timing_points[0].time_ms = -f64::MIN_POSITIVE;
+        file.timing_points[0].time_ms = -28.5;
+        assert!(encode_osu_file(&file).is_ok());
+        file.timing_points[0].time_ms = -1.0e10;
         assert!(matches!(
             encode_osu_file(&file),
             Err(OsuEncodeError::TimingTimeRange { index: 0 })

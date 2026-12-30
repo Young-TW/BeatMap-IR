@@ -1,23 +1,24 @@
 use bmir_core::{Chart, Diagnostic};
+use bmir_osu::OsuBackend;
+use bmir_quaver::QuaverBackend;
 use bmir_target::{
-    Diagnostic as TargetDiagnostic, Emission, EmitFailure, EmitOptions, OsuOptions, Target,
-    TargetDescriptor, TargetOptions,
+    Emission, EmitFailure, EmitOptions, OsuOptions, QuaverOptions, Target, TargetDescriptor,
+    TargetOptions,
 };
 
-use crate::{descriptor, lowering};
+use crate::{descriptor, qua_descriptor};
 
-/// Stateless `OverKey` target implementation carrying its stable static
-/// descriptor for the [`Target`] trait.
+/// The `overkey-osu-v1` target: the shared `.osu` lowering with `OverKey`'s limits.
 #[derive(Clone, Debug)]
 pub struct OverKeyTarget {
-    descriptor: TargetDescriptor,
+    backend: OsuBackend,
 }
 
 impl OverKeyTarget {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            descriptor: descriptor(),
+            backend: OsuBackend::with_descriptor(descriptor()),
         }
     }
 
@@ -28,8 +29,8 @@ impl OverKeyTarget {
     }
 
     #[must_use]
-    pub const fn descriptor(&self) -> &TargetDescriptor {
-        &self.descriptor
+    pub fn descriptor(&self) -> &TargetDescriptor {
+        self.backend.descriptor()
     }
 }
 
@@ -41,25 +42,64 @@ impl Default for OverKeyTarget {
 
 impl Target for OverKeyTarget {
     fn descriptor(&self) -> &TargetDescriptor {
-        &self.descriptor
+        self.backend.descriptor()
     }
 
     fn check(&self, chart: &Chart, options: &EmitOptions) -> Vec<Diagnostic> {
-        match lowering::emit(&self.descriptor, chart, options) {
-            Ok(emission) => emission.diagnostics,
-            Err(failure) => failure.diagnostics,
-        }
+        self.backend.check(chart, options)
     }
 
     fn emit(&self, chart: &Chart, options: &EmitOptions) -> Result<Emission, EmitFailure> {
-        lowering::emit(&self.descriptor, chart, options)
+        self.backend.emit(chart, options)
+    }
+}
+
+/// The `overkey-qua-v1` target. `OverKey` supports stops, reverse scrolling,
+/// scroll groups, and speed factors only in `.qua` files.
+#[derive(Clone, Debug)]
+pub struct OverKeyQuaTarget {
+    backend: QuaverBackend,
+}
+
+impl OverKeyQuaTarget {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            backend: QuaverBackend::with_descriptor(qua_descriptor()),
+        }
+    }
+
+    /// Default options for the `overkey-qua-v1` profile.
+    #[must_use]
+    pub fn options() -> EmitOptions {
+        EmitOptions::new(TargetOptions::Quaver(QuaverOptions))
+    }
+}
+
+impl Default for OverKeyQuaTarget {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Target for OverKeyQuaTarget {
+    fn descriptor(&self) -> &TargetDescriptor {
+        self.backend.descriptor()
+    }
+
+    fn check(&self, chart: &Chart, options: &EmitOptions) -> Vec<Diagnostic> {
+        self.backend.check(chart, options)
+    }
+
+    fn emit(&self, chart: &Chart, options: &EmitOptions) -> Result<Emission, EmitFailure> {
+        self.backend.emit(chart, options)
     }
 }
 
 /// Convenience free function for callers which do not need to retain a target
 /// value. It performs exactly the same checks as [`OverKeyTarget::check`].
 #[must_use]
-pub fn check(chart: &Chart, options: &EmitOptions) -> Vec<TargetDiagnostic> {
+pub fn check(chart: &Chart, options: &EmitOptions) -> Vec<Diagnostic> {
     OverKeyTarget::new().check(chart, options)
 }
 

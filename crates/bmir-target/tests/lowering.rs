@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use bmir_core::{ChartObject, KeyCount, Lane, ObjectId, ScrollMap, ScrollPoint, Time};
 use bmir_target::{
     DifficultyTenths, EmitOptions, KeyCountPredicate, LossCategory, LossPolicy, LoweredObjectKind,
-    PlayableInterval, QuantizationReport, TargetBackend, TargetOptions, lower_chart, quantize_for,
-    validate_playable_intervals,
+    LoweredTime, PlayableInterval, QuantizationReport, TargetBackend, TargetOptions, lower_chart,
+    quantize_for, validate_playable_intervals,
 };
 
 mod common;
@@ -177,8 +177,9 @@ fn dropped_scroll_cannot_leave_negative_time_or_float_collision_ghosts() {
 }
 
 #[test]
-fn retained_native_negative_scroll_is_rejected_even_with_drop_policy() {
+fn native_scroll_before_the_audio_is_retained_even_with_drop_policy() {
     let mut chart = chart();
+    chart.timing[0].at = Time(-1_000);
     chart.scroll = Some(ScrollMap {
         points: vec![ScrollPoint {
             at: Time(-500),
@@ -187,8 +188,12 @@ fn retained_native_negative_scroll_is_rejected_even_with_drop_policy() {
         ..scroll()
     });
     let policy = LossPolicy::default().with(LossCategory::DropScroll);
-    let error = lower_chart(&descriptor(TargetBackend::Quaver), &chart, &policy).unwrap_err();
-    assert!(has_code(&error.diagnostics, "E_TARGET_TIME_RANGE"));
+    let lowered = lower_chart(&descriptor(TargetBackend::Quaver), &chart, &policy).unwrap();
+    assert_eq!(lowered.report.losses, []);
+    assert_eq!(
+        lowered.chart.scroll.unwrap().effective[1].lowered_time,
+        LoweredTime::FiniteF32Milliseconds(-0.5)
+    );
 }
 
 #[test]
@@ -210,7 +215,7 @@ fn every_preview_negative_value_is_rejected_before_rounding() {
 }
 
 #[test]
-fn every_retained_original_time_field_rejects_negative_values() {
+fn object_times_reject_negative_values_but_timing_points_do_not() {
     let mut object = chart();
     object.objects[0] = ChartObject::tap(ObjectId(1), Lane(0), Time(-1));
     assert!(has_code(
@@ -239,16 +244,14 @@ fn every_retained_original_time_field_rejects_negative_values() {
 
     let mut timing_chart = chart();
     timing_chart.timing[0].at = Time(-1);
-    assert!(has_code(
-        &lower_chart(
+    assert!(
+        lower_chart(
             &descriptor(TargetBackend::Osu),
             &timing_chart,
             &LossPolicy::default()
         )
-        .unwrap_err()
-        .diagnostics,
-        "E_TARGET_TIME_RANGE"
-    ));
+        .is_ok()
+    );
 }
 
 #[test]

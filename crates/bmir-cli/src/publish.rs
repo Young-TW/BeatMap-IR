@@ -51,28 +51,77 @@ impl Publication {
     }
 }
 
-/// Resolve, preflight, stage, verify, and no-replace publish an entire emission.
-/// No final destination is created before the last operation in this function.
-pub(crate) fn publish_emission(
-    source_root: &Path,
+/// How a verified staging directory becomes the final output.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OutputKind {
+    Directory,
+    /// One zip file, as used by `.osz` and `.qp`.
+    Archive,
+}
+
+/// Resolve, preflight, stage, verify, and no-replace publish entire emissions.
+/// Each emission has its own asset root. No final destination is created before
+/// the last operation in this function.
+pub(crate) fn publish_emissions(
+    emissions: &[(PathBuf, Emission)],
     destination: &Path,
-    emission: &Emission,
+    kind: OutputKind,
 ) -> Result<Publication, Vec<Diagnostic>> {
     ensure_platform_supported()?;
-    let files = emission.files.clone();
-    let assets = emission
-        .assets
-        .iter()
-        .map(planned_asset)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut files = Vec::new();
+    let mut assets: Vec<(PathBuf, PlannedAsset)> = Vec::new();
+    for (root, emission) in emissions {
+        files.extend(emission.files.iter().cloned());
+        for binding in &emission.assets {
+            let plan = planned_asset(binding)?;
+            // Difficulties of one song normally share their audio and images.
+            let same = |(other_root, other): &(PathBuf, PlannedAsset)| {
+                other_root == root
+                    && other.source_path == plan.source_path
+                    && other.output_path == plan.output_path
+                    && other.declared_sha256 == plan.declared_sha256
+            };
+            if !assets.iter().any(same) {
+                assets.push((root.clone(), plan));
+            }
+        }
+    }
     let destination = Destination::preflight(destination)?;
-    preflight_output_namespace(&files, &assets)?;
+    preflight_output_namespace(&files, assets.iter().map(|(_, plan)| plan))?;
 
     // A complete all-source plan is made before a staging directory exists.
     // In particular, failure of the second of two assets cannot leave staging.
-    let source_root = canonical_source_root(source_root)?;
-    let prepared_assets = preflight_assets(&source_root, assets)?;
-    publish_prepared(destination, files, prepared_assets)
+    let prepared_assets = preflight_assets(assets)?;
+    publish_prepared(destination, files, prepared_assets, kind)
+}
+
+/// Publish an already filled staging directory created by [`staging_beside`].
+pub(crate) fn publish_directory(
+    destination: &Path,
+    fill: impl FnOnce(&Path) -> Result<(), Vec<Diagnostic>>,
+) -> Result<(), Vec<Diagnostic>> {
+    ensure_platform_supported()?;
+    let destination = Destination::preflight(destination)?;
+    let staging = staging_beside(&destination)?;
+    fill(staging.path())?;
+    atomic_no_replace_rename(&destination, staging.path()).map_err(|error| vec![error])?;
+    let _published_path = staging.keep();
+    Ok(())
+}
+
+fn staging_beside(destination: &Destination) -> Result<TempDir, Vec<Diagnostic>> {
+    Builder::new()
+        .prefix(".bmir-staging-")
+        .tempdir_in(&destination.parent_path)
+        .map_err(|error| {
+            vec![cli_error(
+                "E_CLI_STAGING_CREATE",
+                format!(
+                    "cannot create a unique staging directory beside {}: {error}",
+                    destination.path.display()
+                ),
+            )]
+        })
 }
 
 fn planned_asset(binding: &AssetBinding) -> Result<PlannedAsset, Vec<Diagnostic>> {
@@ -111,11 +160,11 @@ fn output_cli_error(
 
 #[allow(clippy::unnecessary_wraps)] // The unsupported-host cfg branch can fail.
 fn ensure_platform_supported() -> Result<(), Vec<Diagnostic>> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
     {
         Err(vec![cli_error(
             "E_CLI_PUBLISH_UNSUPPORTED",
@@ -277,9 +326,9 @@ fn absolutize(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-fn preflight_output_namespace(
+fn preflight_output_namespace<'a>(
     files: &[OutputFile],
-    assets: &[PlannedAsset],
+    assets: impl IntoIterator<Item = &'a PlannedAsset>,
 ) -> Result<(), Vec<Diagnostic>> {
     let mut names: BTreeMap<String, (String, &'static str)> = BTreeMap::new();
     let mut diagnostics = Vec::new();
@@ -350,13 +399,13 @@ fn canonical_source_root(source_root: &Path) -> Result<PathBuf, Vec<Diagnostic>>
 }
 
 fn preflight_assets(
-    source_root: &Path,
-    plans: Vec<PlannedAsset>,
+    plans: Vec<(PathBuf, PlannedAsset)>,
 ) -> Result<Vec<PreparedAsset>, Vec<Diagnostic>> {
     let mut prepared = Vec::new();
     let mut diagnostics = Vec::new();
-    for plan in plans {
-        match preflight_asset(source_root, plan) {
+    for (source_root, plan) in plans {
+        let source_root = canonical_source_root(&source_root)?;
+        match preflight_asset(&source_root, plan) {
             Ok(asset) => prepared.push(asset),
             Err(diagnostic) => diagnostics.push(diagnostic),
         }
@@ -473,6 +522,7 @@ fn publish_prepared(
     destination: Destination,
     mut files: Vec<OutputFile>,
     mut assets: Vec<PreparedAsset>,
+    kind: OutputKind,
 ) -> Result<Publication, Vec<Diagnostic>> {
     files.sort_by(|left, right| {
         left.path
@@ -481,18 +531,7 @@ fn publish_prepared(
             .cmp(right.path.as_str().as_bytes())
     });
     destination.check_absent()?;
-    let staging = Builder::new()
-        .prefix(".bmir-staging-")
-        .tempdir_in(&destination.parent_path)
-        .map_err(|error| {
-            vec![cli_error(
-                "E_CLI_STAGING_CREATE",
-                format!(
-                    "cannot create a unique staging directory beside {}: {error}",
-                    destination.path.display()
-                ),
-            )]
-        })?;
+    let staging = staging_beside(&destination)?;
 
     let result = write_and_verify(staging.path(), &files, &mut assets);
     if let Err(diagnostic) = result {
@@ -505,9 +544,16 @@ fn publish_prepared(
         drop(staging);
         return Err(diagnostics);
     }
-    match atomic_no_replace_rename(&destination, &staging) {
+    let result = match kind {
+        OutputKind::Directory => atomic_no_replace_rename(&destination, staging.path()),
+        OutputKind::Archive => write_archive(&destination, staging.path())
+            .and_then(|archive| atomic_no_replace_rename(&destination, archive.path())),
+    };
+    match result {
         Ok(()) => {
-            let _published_path = staging.keep();
+            if kind == OutputKind::Directory {
+                let _published_path = staging.keep();
+            }
             let mut publication = publication_from_plan(&files, &assets);
             publication
                 .files
@@ -522,6 +568,55 @@ fn publish_prepared(
             Err(vec![diagnostic])
         }
     }
+}
+
+/// Zip the verified staging files into a temporary file beside the destination
+/// and read every entry back before it may be published.
+fn write_archive(
+    destination: &Destination,
+    staging: &Path,
+) -> Result<tempfile::NamedTempFile, Diagnostic> {
+    let failed = |error: io::Error| {
+        cli_error(
+            "E_CLI_ARCHIVE",
+            format!(
+                "cannot create archive {}: {error}",
+                destination.path.display()
+            ),
+        )
+    };
+    let write = || -> io::Result<tempfile::NamedTempFile> {
+        let mut names = fs::read_dir(staging)?
+            .map(|entry| Ok(entry?.file_name()))
+            .collect::<io::Result<Vec<_>>>()?;
+        names.sort();
+        let archive = Builder::new()
+            .prefix(".bmir-staging-")
+            .tempfile_in(&destination.parent_path)?;
+        let mut writer = zip::ZipWriter::new(archive.as_file());
+        // The default timestamp is constant, which keeps the archive reproducible.
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .last_modified_time(zip::DateTime::default());
+        for name in &names {
+            let text = name.to_str().expect("output paths are valid UTF-8");
+            writer.start_file(text, options)?;
+            io::copy(&mut File::open(staging.join(name))?, &mut writer)?;
+        }
+        writer.finish()?.flush()?;
+        let mut reader = zip::ZipArchive::new(archive.reopen()?)?;
+        for name in &names {
+            let text = name.to_str().expect("output paths are valid UTF-8");
+            let expected = hash_reader(File::open(staging.join(name))?)?;
+            if hash_reader(reader.by_name(text)?)? != expected {
+                return Err(io::Error::other(format!(
+                    "entry {text:?} failed verification"
+                )));
+            }
+        }
+        Ok(archive)
+    };
+    write().map_err(failed)
 }
 
 #[allow(clippy::too_many_lines)] // Each sequential write/verify step is security-sensitive.
@@ -830,13 +925,9 @@ fn validate_asset_path(value: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn atomic_no_replace_rename(
-    destination: &Destination,
-    staging: &TempDir,
-) -> Result<(), Diagnostic> {
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn atomic_no_replace_rename(destination: &Destination, staging: &Path) -> Result<(), Diagnostic> {
     let staging_name = staging
-        .path()
         .file_name()
         .expect("tempdir always has a final component");
     rename_no_replace_at(
@@ -860,15 +951,12 @@ fn atomic_no_replace_rename(
     })
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn atomic_no_replace_rename(
-    _destination: &Destination,
-    _staging: &TempDir,
-) -> Result<(), Diagnostic> {
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn atomic_no_replace_rename(_destination: &Destination, _staging: &Path) -> Result<(), Diagnostic> {
     unreachable!("unsupported hosts are rejected before source preflight or staging")
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 fn rename_no_replace_at(parent: &File, source: &OsStr, destination: &OsStr) -> io::Result<()> {
     rustix::fs::renameat_with(
         parent,
@@ -922,7 +1010,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     #[test]
     fn changed_asset_during_copy_cleans_staging_and_never_publishes() {
         use bmir_core::OutputPath;
@@ -947,11 +1035,17 @@ mod tests {
         }];
         preflight_output_namespace(&files, &plans).unwrap();
         let destination = Destination::preflight(&temp.path().join("bundle")).unwrap();
-        let assets = preflight_assets(temp.path(), plans).unwrap();
+        let assets = preflight_assets(
+            plans
+                .into_iter()
+                .map(|plan| (temp.path().to_owned(), plan))
+                .collect(),
+        )
+        .unwrap();
         // Keep the preflight-open handle alive while changing the underlying
         // file. The copied digest must diverge after staging has begun.
         fs::write(&source, b"after and longer").unwrap();
-        let result = publish_prepared(destination, files, assets);
+        let result = publish_prepared(destination, files, assets, super::OutputKind::Directory);
         let diagnostics = result.unwrap_err();
         assert_eq!(diagnostics[0].code.as_str(), "E_CLI_ASSET_CHANGED");
         assert!(!temp.path().join("bundle").exists());
@@ -964,7 +1058,7 @@ mod tests {
         }));
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     #[test]
     fn rename_no_replace_preserves_a_raced_destination() {
         use std::ffi::OsStr;

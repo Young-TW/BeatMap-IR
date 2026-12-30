@@ -175,6 +175,7 @@ fn every_semantic_invalid_fixture_is_rejected_by_codec_or_validation() {
                     "duplicate-timing-time" => codes::E_BMIR_TIMING_DUPLICATE,
                     "timing-does-not-cover-events" => codes::E_BMIR_FIRST_TIMING,
                     "duplicate-scroll-time" => codes::E_BMIR_SCROLL_DUPLICATE,
+                    "feature-unknown-object" => codes::E_BMIR_FEATURE,
                     other => panic!("unclassified semantic fixture {other}"),
                 };
                 assert!(
@@ -222,6 +223,8 @@ fn schema_invalid_fixtures_have_explicitly_reviewed_core_classifications() {
         ("extension-keys", SemanticError),
         ("timing-empty", SemanticError),
         ("scroll-fields", CodecError),
+        ("features-in-v1-0", CodecError),
+        ("unknown-feature-member", CodecError),
     ];
     let files = bmir_files(&corpus().join("invalid/schema"));
     assert_eq!(

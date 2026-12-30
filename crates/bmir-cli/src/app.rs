@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 
 use bmir_core::{Diagnostic, validate};
 use bmir_target::{
-    DifficultyTenths, EmitOptions, LossCategory, LossPolicy, LoweringReport, OsuOptions,
-    QuaverOptions, TargetOptions,
+    DifficultyTenths, Emission, EmitOptions, LossCategory, LossPolicy, LoweringReport, OsuOptions,
 };
 use clap::{ArgAction, ColorChoice, Parser, Subcommand};
 use serde::Serialize;
@@ -16,11 +15,13 @@ use crate::diagnostics::{
     JsonDiagnostic, JsonLocation, SCHEMA_VERSION, canonical, cli_error, has_errors,
     write_diagnostics_human, write_diagnostics_json, write_json_value,
 };
+use crate::import::ImportArguments;
 use crate::input::{LoadFailure, load_chart};
 use crate::inspect::{InspectJson, write_human as write_inspect_human};
 use crate::parse_difficulty;
-use crate::publish::{Publication, publish_emission};
+use crate::publish::{OutputKind, Publication, publish_emissions};
 use crate::target_json::TargetsJson;
+use crate::transform::TransformArguments;
 
 pub const EXIT_SUCCESS: u8 = 0;
 pub const EXIT_CHART_FAILURE: u8 = 1;
@@ -69,14 +70,22 @@ enum Command {
     },
     /// Lower a chart and atomically publish a new bundle directory.
     Compile {
-        /// Input .bmir file. Compile does not accept stdin because assets are file-relative.
-        input: PathBuf,
+        /// Input .bmir, .osu, .qua, or .bmdsl files; several become one map set.
+        /// Compile does not accept stdin because assets are file-relative.
+        #[arg(required = true)]
+        input: Vec<PathBuf>,
         /// Backend/target compatibility profile.
         #[arg(long, value_enum)]
         target: TargetChoice,
         /// New directory to create. It must not exist; there is intentionally no --force.
-        #[arg(short = 'o', long = "output", value_name = "DIR")]
+        #[arg(short = 'o', long = "output", value_name = "PATH")]
         output: PathBuf,
+        /// Create one .osz or .qp file at the output path instead of a directory.
+        #[arg(long)]
+        archive: bool,
+        /// Remove stacked notes and shorten overlapping holds in imported files.
+        #[arg(long)]
+        repair: bool,
         /// Explicitly permit one semantic loss category (repeatable).
         #[arg(long = "allow-loss", value_enum, action = ArgAction::Append)]
         allow_loss: Vec<LossChoice>,
@@ -103,6 +112,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Convert .osu, .qua, or .bmdsl files, or whole .osz/.qp archives, to .bmir.
+    Import(ImportArguments),
+    /// Apply explicit chart transforms and write a new .bmir file.
+    Transform(TransformArguments),
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, clap::ValueEnum)]
@@ -111,6 +124,8 @@ enum LossChoice {
     DropMines,
     #[value(name = "drop-scroll")]
     DropScroll,
+    #[value(name = "clamp-scroll")]
+    ClampScroll,
 }
 
 impl From<LossChoice> for LossCategory {
@@ -118,6 +133,7 @@ impl From<LossChoice> for LossCategory {
         match value {
             LossChoice::DropMines => Self::DropMines,
             LossChoice::DropScroll => Self::DropScroll,
+            LossChoice::ClampScroll => Self::ClampScroll,
         }
     }
 }
@@ -189,6 +205,8 @@ where
             input,
             target,
             output,
+            archive,
+            repair,
             allow_loss,
             chart_stem,
             overall_difficulty,
@@ -198,12 +216,22 @@ where
             input,
             target,
             output,
+            archive,
+            repair,
             allow_loss,
             chart_stem,
             overall_difficulty,
             hp_drain_rate,
             json,
         }),
+        Command::Import(arguments) => {
+            let json = arguments.json;
+            report("import", json, crate::import::run(&arguments))
+        }
+        Command::Transform(arguments) => {
+            let json = arguments.json;
+            report("transform", json, crate::transform::run(&arguments))
+        }
     };
     if let Err(error) = stdout
         .write_all(&reply.stdout)
@@ -229,11 +257,13 @@ where
 }
 
 fn validate_command(input: &Path, json: bool, stdin: &mut dyn Read) -> Reply {
-    let loaded = match load_chart(input, stdin, true) {
+    let loaded = match load_chart(input, stdin, true, false) {
         Ok(loaded) => loaded,
         Err(failure) => return load_failure("validate", json, failure),
     };
-    let diagnostics = canonical(validate(&loaded.chart).diagnostics);
+    let mut diagnostics = validate(&loaded.chart).diagnostics;
+    diagnostics.extend(loaded.diagnostics.iter().cloned());
+    let diagnostics = canonical(diagnostics);
     if has_errors(&diagnostics) {
         return diagnostic_failure("validate", json, EXIT_CHART_FAILURE, diagnostics);
     }
@@ -254,11 +284,13 @@ fn validate_command(input: &Path, json: bool, stdin: &mut dyn Read) -> Reply {
 }
 
 fn inspect_command(input: &Path, json: bool, stdin: &mut dyn Read) -> Reply {
-    let loaded = match load_chart(input, stdin, true) {
+    let loaded = match load_chart(input, stdin, true, false) {
         Ok(loaded) => loaded,
         Err(failure) => return load_failure("inspect", json, failure),
     };
-    let diagnostics = canonical(validate(&loaded.chart).diagnostics);
+    let mut diagnostics = validate(&loaded.chart).diagnostics;
+    diagnostics.extend(loaded.diagnostics.iter().cloned());
+    let diagnostics = canonical(diagnostics);
     if has_errors(&diagnostics) {
         return diagnostic_failure("inspect", json, EXIT_CHART_FAILURE, diagnostics);
     }
@@ -306,9 +338,11 @@ fn targets_command(json: bool) -> Reply {
 }
 
 struct CompileArguments {
-    input: PathBuf,
+    input: Vec<PathBuf>,
     target: TargetChoice,
     output: PathBuf,
+    archive: bool,
+    repair: bool,
     allow_loss: Vec<LossChoice>,
     chart_stem: Option<String>,
     overall_difficulty: Option<DifficultyTenths>,
@@ -316,82 +350,76 @@ struct CompileArguments {
     json: bool,
 }
 
+/// Successful result of a command which only writes files.
+pub(crate) struct Written {
+    pub message: String,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Failed command with its exit code.
+pub(crate) struct Failed {
+    pub code: u8,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl From<LoadFailure> for Failed {
+    fn from(failure: LoadFailure) -> Self {
+        let (code, diagnostics) = match failure {
+            LoadFailure::Usage(diagnostics) => (EXIT_USAGE, diagnostics),
+            LoadFailure::Operational(diagnostics) => (EXIT_CLI_FAILURE, diagnostics),
+            LoadFailure::Chart(diagnostics) => (EXIT_CHART_FAILURE, diagnostics),
+        };
+        Self { code, diagnostics }
+    }
+}
+
+fn report(command: &str, json: bool, result: Result<Written, Failed>) -> Reply {
+    match result {
+        Err(failed) => diagnostic_failure(command, json, failed.code, failed.diagnostics),
+        Ok(written) => {
+            let diagnostics = canonical(written.diagnostics);
+            if json {
+                match diagnostics_json_bytes(command, true, &diagnostics) {
+                    Ok(bytes) => Reply::stdout(EXIT_SUCCESS, bytes),
+                    Err(error) => serialization_failure(command, &error),
+                }
+            } else {
+                Reply {
+                    code: EXIT_SUCCESS,
+                    stdout: format!("{}\n", written.message).into_bytes(),
+                    stderr: human_diagnostics(&diagnostics),
+                }
+            }
+        }
+    }
+}
+
 fn compile_command(arguments: CompileArguments) -> Reply {
-    let CompileArguments {
-        input,
-        target,
-        output,
-        allow_loss,
-        chart_stem,
-        overall_difficulty,
-        hp_drain_rate,
-        json,
-    } = arguments;
-    let options = match make_emit_options(
-        target,
-        allow_loss,
-        chart_stem,
-        overall_difficulty,
-        hp_drain_rate,
-    ) {
-        Ok(options) => options,
-        Err(diagnostics) => {
-            return diagnostic_failure("compile", json, EXIT_USAGE, diagnostics);
+    let json = arguments.json;
+    let target = arguments.target;
+    let output = arguments.output.clone();
+    let compiled = match compile(arguments) {
+        Ok(compiled) => compiled,
+        Err(failed) => {
+            return diagnostic_failure("compile", json, failed.code, failed.diagnostics);
         }
     };
-    let loaded = match load_chart(&input, &mut std::io::empty(), false) {
-        Ok(loaded) => loaded,
-        Err(failure) => return load_failure("compile", json, failure),
-    };
-    let core_diagnostics = validate(&loaded.chart).diagnostics;
-    if has_errors(&core_diagnostics) {
-        return diagnostic_failure("compile", json, EXIT_CHART_FAILURE, core_diagnostics);
-    }
-    let mut emission = match target.emit(&loaded.chart, &options) {
-        Ok(emission) => emission,
-        Err(failure) => {
-            return diagnostic_failure(
-                "compile",
-                json,
-                EXIT_CHART_FAILURE,
-                canonical(
-                    core_diagnostics
-                        .into_iter()
-                        .chain(failure.diagnostics)
-                        .collect(),
-                ),
-            );
-        }
-    };
-    emission.canonicalize();
-    let diagnostics = canonical(
-        core_diagnostics
-            .into_iter()
-            .chain(emission.diagnostics.iter().cloned())
-            .collect(),
-    );
-    if has_errors(&diagnostics) {
-        return diagnostic_failure("compile", json, EXIT_CHART_FAILURE, diagnostics);
-    }
-    let source_root = loaded
-        .source_root
-        .as_deref()
-        .expect("compile never loads stdin");
-    let publication = match publish_emission(source_root, &output, &emission) {
-        Ok(publication) => publication,
-        Err(diagnostics) => {
-            return diagnostic_failure("compile", json, EXIT_CLI_FAILURE, diagnostics);
-        }
-    };
+    let Compiled {
+        inputs,
+        publication,
+        lowering,
+        diagnostics,
+    } = compiled;
     if json {
         let report = CompileJson {
             schema: COMPILE_SCHEMA,
             schema_version: SCHEMA_VERSION,
             ok: true,
             target: target.as_str(),
+            inputs,
             output_directory: output.display().to_string(),
             publication,
-            lowering: JsonLoweringReport::new(&emission.report),
+            lowering: JsonLoweringReport::new(&lowering),
             diagnostics: diagnostics.iter().map(JsonDiagnostic::from).collect(),
         };
         json_success("compile", &report)
@@ -413,6 +441,170 @@ fn compile_command(arguments: CompileArguments) -> Reply {
     }
 }
 
+struct Compiled {
+    inputs: Vec<String>,
+    publication: Publication,
+    lowering: LoweringReport,
+    diagnostics: Vec<Diagnostic>,
+}
+
+fn usage(code: &'static str, message: impl Into<String>) -> Failed {
+    Failed {
+        code: EXIT_USAGE,
+        diagnostics: vec![cli_error(code, message)],
+    }
+}
+
+struct CompiledOne {
+    name: String,
+    root: PathBuf,
+    emission: Emission,
+    diagnostics: Vec<Diagnostic>,
+}
+
+/// Lower one input. `chart_names` holds the lowercase names already in use.
+fn compile_one(
+    path: &Path,
+    target: TargetChoice,
+    options: &EmitOptions,
+    repair: bool,
+    chart_names: &mut BTreeSet<String>,
+) -> Result<CompiledOne, Failed> {
+    let failed = |diagnostics| Failed {
+        code: EXIT_CHART_FAILURE,
+        diagnostics,
+    };
+    let loaded = load_chart(path, &mut std::io::empty(), false, repair)?;
+    let mut diagnostics = loaded.diagnostics;
+    diagnostics.extend(validate(&loaded.chart).diagnostics);
+    if has_errors(&diagnostics) {
+        return Err(failed(diagnostics));
+    }
+    let mut emission = match target.emit(&loaded.chart, options) {
+        Ok(emission) => emission,
+        Err(failure) => {
+            diagnostics.extend(failure.diagnostics);
+            return Err(failed(diagnostics));
+        }
+    };
+    // Names such as "Hyper" and "Hyper+" become equal in safe filenames.
+    let name = emission.files[0].path.as_str().to_owned();
+    if !chart_names.insert(name.to_lowercase()) {
+        let (stem, extension) = name.rsplit_once('.').unwrap_or((&name, ""));
+        let stem: String = stem.chars().take(110).collect();
+        let mut number = 2;
+        while !chart_names.insert(format!("{stem}-{number}.{extension}").to_lowercase()) {
+            number += 1;
+        }
+        let options = EmitOptions {
+            chart_stem: Some(format!("{stem}-{number}")),
+            ..options.clone()
+        };
+        emission = target
+            .emit(&loaded.chart, &options)
+            .map_err(|failure| failed(failure.diagnostics))?;
+    }
+    emission.canonicalize();
+    diagnostics.extend(emission.diagnostics.iter().cloned());
+    Ok(CompiledOne {
+        name: loaded.display_name,
+        root: loaded.source_root.expect("compile never loads stdin"),
+        emission,
+        diagnostics,
+    })
+}
+
+fn compile(arguments: CompileArguments) -> Result<Compiled, Failed> {
+    let CompileArguments {
+        input: paths,
+        target,
+        output,
+        archive,
+        repair,
+        allow_loss,
+        chart_stem,
+        overall_difficulty,
+        hp_drain_rate,
+        json: _,
+    } = arguments;
+    if paths.len() > 1 && chart_stem.is_some() {
+        return Err(usage(
+            "E_CLI_CHART_STEM",
+            "--chart-stem names one chart and cannot be used with several inputs",
+        ));
+    }
+    let extension = target.archive_extension();
+    if archive && output.extension() != Some(std::ffi::OsStr::new(extension)) {
+        return Err(usage(
+            "E_CLI_ARCHIVE_SUFFIX",
+            format!(
+                "--archive output for {} must end in .{extension}",
+                target.as_str()
+            ),
+        ));
+    }
+    let options = make_emit_options(
+        target,
+        allow_loss,
+        chart_stem,
+        overall_difficulty,
+        hp_drain_rate,
+    )
+    .map_err(|diagnostics| Failed {
+        code: EXIT_USAGE,
+        diagnostics,
+    })?;
+
+    let mut inputs = Vec::new();
+    let mut chart_names = BTreeSet::new();
+    let mut emissions = Vec::new();
+    let mut lowering = LoweringReport::default();
+    let mut diagnostics = Vec::new();
+    for path in &paths {
+        // With several inputs a chart location alone would be ambiguous.
+        let label = |found: &mut Vec<Diagnostic>| {
+            if paths.len() > 1 {
+                for diagnostic in found {
+                    diagnostic.message = format!("{}: {}", path.display(), diagnostic.message);
+                }
+            }
+        };
+        let mut one = compile_one(path, target, &options, repair, &mut chart_names).map_err(
+            |mut failed| {
+                label(&mut failed.diagnostics);
+                failed
+            },
+        )?;
+        label(&mut one.diagnostics);
+        diagnostics.extend(one.diagnostics);
+        let report = &one.emission.report;
+        lowering.losses.extend(report.losses.iter().cloned());
+        lowering
+            .quantization
+            .merge_assign(report.quantization)
+            .map_err(|error| usage("E_TARGET_NUMERIC_RANGE", error.to_string()))?;
+        inputs.push(one.name);
+        emissions.push((one.root, one.emission));
+    }
+    lowering.canonicalize();
+    let kind = if archive {
+        OutputKind::Archive
+    } else {
+        OutputKind::Directory
+    };
+    let publication =
+        publish_emissions(&emissions, &output, kind).map_err(|diagnostics| Failed {
+            code: EXIT_CLI_FAILURE,
+            diagnostics,
+        })?;
+    Ok(Compiled {
+        inputs,
+        publication,
+        lowering,
+        diagnostics: canonical(diagnostics),
+    })
+}
+
 fn make_emit_options(
     target: TargetChoice,
     allow_loss: Vec<LossChoice>,
@@ -420,21 +612,14 @@ fn make_emit_options(
     overall_difficulty: Option<DifficultyTenths>,
     hp_drain_rate: Option<DifficultyTenths>,
 ) -> Result<EmitOptions, Vec<Diagnostic>> {
-    if target == TargetChoice::QuaverV1 && (overall_difficulty.is_some() || hp_drain_rate.is_some())
-    {
+    let Some(target_options) = target.options(OsuOptions {
+        hp_drain_rate,
+        overall_difficulty,
+    }) else {
         return Err(vec![cli_error(
             "E_TARGET_OPTIONS",
-            "--od/--overall-difficulty and --hp/--hp-drain-rate are only valid for osu-mania-v14 and overkey-osu-v1",
+            "--od/--overall-difficulty and --hp/--hp-drain-rate are only valid for targets which write .osu files",
         )]);
-    }
-    let osu_options = || OsuOptions {
-        hp_drain_rate: hp_drain_rate.unwrap_or_default(),
-        overall_difficulty: overall_difficulty.unwrap_or_default(),
-    };
-    let target_options = match target {
-        TargetChoice::OsuManiaV14 => TargetOptions::Osu(osu_options()),
-        TargetChoice::QuaverV1 => TargetOptions::Quaver(QuaverOptions),
-        TargetChoice::OverKeyOsuV1 => TargetOptions::OverKey(osu_options()),
     };
     Ok(EmitOptions {
         chart_stem,
@@ -454,6 +639,7 @@ struct CompileJson<'a> {
     schema_version: &'static str,
     ok: bool,
     target: &'static str,
+    inputs: Vec<String>,
     output_directory: String,
     publication: Publication,
     lowering: JsonLoweringReport,
@@ -491,10 +677,7 @@ struct JsonLossRecord {
 impl From<&bmir_target::LossRecord> for JsonLossRecord {
     fn from(record: &bmir_target::LossRecord) -> Self {
         Self {
-            category: match record.category {
-                LossCategory::DropMines => "drop-mines",
-                LossCategory::DropScroll => "drop-scroll",
-            },
+            category: record.category.as_str(),
             object_ids: record
                 .object_ids
                 .iter()
@@ -514,17 +697,8 @@ struct JsonQuantization {
 }
 
 fn load_failure(command: &str, json: bool, failure: LoadFailure) -> Reply {
-    match failure {
-        LoadFailure::Usage(diagnostics) => {
-            diagnostic_failure(command, json, EXIT_USAGE, diagnostics)
-        }
-        LoadFailure::Operational(diagnostics) => {
-            diagnostic_failure(command, json, EXIT_CLI_FAILURE, diagnostics)
-        }
-        LoadFailure::Chart(diagnostics) => {
-            diagnostic_failure(command, json, EXIT_CHART_FAILURE, diagnostics)
-        }
-    }
+    let failed = Failed::from(failure);
+    diagnostic_failure(command, json, failed.code, failed.diagnostics)
 }
 
 fn diagnostic_failure(command: &str, json: bool, code: u8, diagnostics: Vec<Diagnostic>) -> Reply {

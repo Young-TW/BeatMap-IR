@@ -13,13 +13,10 @@ fn descriptor_and_emitted_chart_use_the_overkey_profile() {
     assert_eq!(descriptor.id.as_str(), OVERKEY_OSU_V1);
     assert_eq!(descriptor.name, OVERKEY_OSU_V1);
     assert_eq!(descriptor.profile, OVERKEY_OSU_V1);
-    assert_eq!(descriptor.backend_version, "1");
+    assert_eq!(descriptor.backend_version, "2");
     assert_eq!(descriptor.extension, "osu");
-    assert_eq!(
-        descriptor.key_count,
-        KeyCountPredicate::ExplicitSet([4, 7].into_iter().collect())
-    );
-    assert!(!descriptor.supports_scroll_natively());
+    assert_eq!(descriptor.key_count, KeyCountPredicate::range(1, 10));
+    assert!(descriptor.supports_scroll_natively());
 
     let emission = emit(&chart(7));
     assert_eq!(
@@ -55,7 +52,7 @@ fn every_lane_round_trips_in_both_playable_modes_without_relying_on_clamp() {
         assert!(probe.is_supported());
         let full = load_beatmap(&text).unwrap();
         assert_eq!(full.key_count, expected_key_count);
-        assert_eq!(full.frontend_key_count(), expected_key_count);
+        assert_eq!(full.key_count, expected_key_count);
         assert_eq!(full.notes.len(), key_count as usize);
         let actual_x: Vec<_> = full.notes.iter().map(|note| note.raw_x).collect();
         assert_eq!(actual_x, expected_x, "wrong raw x values for {key_count}K");
@@ -219,8 +216,8 @@ fn osu_options_are_used_but_an_osu_target_options_variant_is_rejected() {
     let TargetOptions::OverKey(ref mut osu) = overkey_options.target else {
         unreachable!()
     };
-    osu.overall_difficulty = bmir_target::DifficultyTenths::new(85).unwrap();
-    osu.hp_drain_rate = bmir_target::DifficultyTenths::new(0).unwrap();
+    osu.overall_difficulty = bmir_target::DifficultyTenths::new(85).ok();
+    osu.hp_drain_rate = bmir_target::DifficultyTenths::new(0).ok();
     let text = osu_text(&emit_with(&chart, &overkey_options)).to_owned();
     assert!(text.contains("OverallDifficulty:8.5\n"));
     assert!(text.contains("HPDrainRate:0.0\n"));

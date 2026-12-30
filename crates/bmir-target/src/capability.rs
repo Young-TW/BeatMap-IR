@@ -1,8 +1,8 @@
 use std::{cmp::Ordering, collections::BTreeSet};
 
-use bmir_core::{Chart, KeyCount};
+use bmir_core::{Chart, KeyCount, Rational};
 
-use crate::{Diagnostic, Emission, EmitFailure, EmitOptions, TargetId};
+use crate::{Diagnostic, Emission, EmitFailure, EmitOptions, Feature, TargetId};
 
 /// Inclusive bounds for a lowered millisecond field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +21,14 @@ impl TimeRange {
         min_ms: 0,
         max_ms: i32::MAX as i64,
         reject_negative_original: true,
+    };
+
+    /// Timing and scroll controls. Both `.osu` and `.qua` store the first timing
+    /// point before the audio starts when the song needs it.
+    pub const CONTROL: Self = Self {
+        min_ms: -(i32::MAX as i64),
+        max_ms: i32::MAX as i64,
+        reject_negative_original: false,
     };
 
     /// Construct an inclusive range that rejects every negative original timestamp.
@@ -207,6 +215,27 @@ impl KeyCountPredicate {
     }
 }
 
+/// Inclusive exact bounds outside of which a game silently changes a value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExactRange {
+    /// Smallest value the game applies unchanged.
+    pub min: Rational,
+    /// Largest value the game applies unchanged.
+    pub max: Rational,
+}
+
+impl ExactRange {
+    /// Return whether `value` is applied unchanged.
+    pub fn contains(self, value: Rational) -> bool {
+        self.min <= value && value <= self.max
+    }
+
+    /// Return the value the game would apply.
+    pub fn clamp(self, value: Rational) -> Rational {
+        value.clamp(self.min, self.max)
+    }
+}
+
 /// The option variant accepted by a backend.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum TargetBackend {
@@ -255,6 +284,16 @@ pub struct TargetDescriptor {
     pub backend: TargetBackend,
     /// Whether a chart may remain empty after allowed object losses.
     pub allow_empty: bool,
+    /// Optional chart features the target retains.
+    pub features: BTreeSet<Feature>,
+    /// Extension keys the backend understands.
+    pub known_extensions: BTreeSet<String>,
+    /// Beat lengths in milliseconds which the game does not limit.
+    pub beat_length_range: Option<ExactRange>,
+    /// Effective scroll multipliers which the game does not limit.
+    pub scroll_multiplier_range: Option<ExactRange>,
+    /// Whether a scratch lane is stored in addition to the counted keys.
+    pub scratch_is_extra_key: bool,
 }
 
 impl TargetDescriptor {
@@ -286,19 +325,40 @@ impl TargetDescriptor {
             scroll,
             object_time_precision: ObjectTimePrecision::IntegerMilliseconds,
             control_time_precision,
-            control_time_range: TimeRange::PLAYABLE,
+            control_time_range: TimeRange::CONTROL,
             object_time_range: TimeRange::PLAYABLE,
             tempo_precision: numeric_precision,
             scroll_multiplier_precision: numeric_precision,
             control_value_range: NumericRange::POSITIVE_FINITE,
             backend,
             allow_empty: false,
+            features: BTreeSet::new(),
+            known_extensions: BTreeSet::new(),
+            beat_length_range: None,
+            scroll_multiplier_range: None,
+            scratch_is_extra_key: false,
         }
     }
 
     /// Evaluate whether the chart key count is supported by this target.
     pub fn accepts_key_count(&self, key_count: KeyCount) -> bool {
         self.key_count.accepts(key_count)
+    }
+
+    /// Evaluate the key count of `chart`, taking a separate scratch key into account.
+    pub fn accepts_chart_keys(&self, chart: &Chart) -> bool {
+        let keys = chart.key_count.get();
+        let scratch = self.scratch_is_extra_key
+            && self.features.contains(&Feature::ScratchLast)
+            && chart
+                .features
+                .layout
+                .scratch_lane
+                .is_some_and(|lane| lane.get() + 1 == keys);
+        match KeyCount::new(keys - u32::from(scratch)) {
+            Some(keys) => self.accepts_key_count(keys),
+            None => false,
+        }
     }
 
     /// Return whether mines are retained without a loss policy.

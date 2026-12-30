@@ -27,6 +27,14 @@ fn backend() -> OsuBackend {
     OsuBackend::default()
 }
 
+/// Exact arithmetic is tested beyond the values which the game applies.
+fn unlimited() -> OsuBackend {
+    let mut descriptor = backend().descriptor().clone();
+    descriptor.beat_length_range = None;
+    descriptor.scroll_multiplier_range = None;
+    OsuBackend::with_descriptor(descriptor)
+}
+
 fn base_chart() -> Chart {
     let mut chart = Chart {
         objects: vec![ChartObject::tap(ObjectId(1), Lane(0), Time(0))],
@@ -237,8 +245,8 @@ fn descriptor_and_options_are_typed_and_strict() {
     for (tenths, expected) in [(0, "0.0"), (1, "0.1"), (85, "8.5"), (100, "10.0")] {
         let mut tuned = options();
         tuned.target = TargetOptions::Osu(OsuOptions {
-            hp_drain_rate: DifficultyTenths::new(tenths).unwrap(),
-            overall_difficulty: DifficultyTenths::new(tenths).unwrap(),
+            hp_drain_rate: DifficultyTenths::new(tenths).ok(),
+            overall_difficulty: DifficultyTenths::new(tenths).ok(),
         });
         let text = emitted_text(&emit(&base_chart(), &tuned)).to_owned();
         assert!(text.contains(&format!("HPDrainRate:{expected}\n")));
@@ -496,7 +504,8 @@ fn exact_scroll_arithmetic_survives_large_cancelling_intermediates() {
         initial_multiplier: positive(large, 1),
         points: Vec::new(),
     });
-    let emission = emit(&chart, &options());
+    assert_error(&chart, &options(), "E_TARGET_NUMERIC_RANGE");
+    let emission = unlimited().emit(&chart, &options()).unwrap();
     let inherited = emission
         .files
         .first()
@@ -530,13 +539,13 @@ fn exact_rational_reaches_f64_without_component_or_intermediate_rounding() {
     let mut chart = base_chart();
     chart.timing = vec![timing(0, 1000 * numerator, denominator, 4)];
 
-    let lowered = backend().lower(&chart, &options()).unwrap();
+    let lowered = unlimited().lower(&chart, &options()).unwrap();
     assert_eq!(lowered.file.timing_points.len(), 1);
     assert_eq!(
         lowered.file.timing_points[0].beat_length_ms.to_bits(),
         0x3ff0_0000_0000_0000
     );
-    let parsed = parsed(&emit(&chart, &options()));
+    let parsed = parsed(&unlimited().emit(&chart, &options()).unwrap());
     assert_eq!(
         parsed.timing[0].beat_length_ms.to_bits(),
         0x3ff0_0000_0000_0000
@@ -569,7 +578,7 @@ fn integer_ms_boundaries_and_preview_ties_are_never_clamped() {
 }
 
 #[test]
-fn negative_retained_time_fields_are_rejected_before_rounding() {
+fn negative_object_times_are_rejected_but_controls_may_precede_the_audio() {
     let mut chart = base_chart();
     chart.timing = vec![timing(-4_000, 500_000, 1, 4)];
     chart.objects = vec![ChartObject::hold(
@@ -594,8 +603,13 @@ fn negative_retained_time_fields_are_rejected_before_rounding() {
             .iter()
             .filter(|diagnostic| diagnostic.code.as_str() == "E_TARGET_TIME_RANGE")
             .count()
-            >= 3
+            >= 2
     );
+
+    chart.objects = vec![ChartObject::tap(ObjectId(1), Lane(0), Time(0))];
+    let text = String::from_utf8(emit(&chart, &options()).files[0].bytes.clone()).unwrap();
+    assert!(text.contains("\n-4,500,4,1,0,100,1,0\n"));
+    assert!(text.contains("\n-0.5,-100,4,1,0,100,0,0\n"));
 }
 
 #[test]
@@ -765,7 +779,7 @@ fn assets_are_flattened_deduplicated_sorted_and_collision_checked() {
     assert_error(&chart, &collision_options, "E_TARGET_OUTPUT_COLLISION");
 
     chart.media.audio = Some(AssetRef::new("samples/not,valid.ogg"));
-    assert_error(&chart, &options(), "E_TARGET_NUMERIC_RANGE");
+    assert_error(&chart, &options(), "E_TARGET_OUTPUT_PATH");
 }
 
 #[test]

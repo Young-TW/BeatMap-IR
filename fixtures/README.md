@@ -16,6 +16,7 @@ noted warning, they are also valid core charts after semantic validation.
 | `minimal.bmir` | Empty one-key chart with one timing point and omitted optional fields. Empty charts are legal core IR even though the initial playable targets reject them. |
 | `boundaries.bmir` | Exercises both i64 endpoints, u64 maximum ID, u32 key/lane maxima (with `lane == key_count - 1`), nonzero-u16 maximum meter, reduced i128 rational endpoints, Unicode metadata, a nested asset path, and extension JSON numbers that must not pass through `f64`. Negative core times and the extreme key count are deliberately not target profiles. |
 | `unsorted.bmir` | Valid noncanonical input order for objects, timing, scroll points, tags, and extension keys. A reader accepts this; a canonical writer emits sorted copies. |
+| `features.bmir` | v1.1 chart which uses every optional feature once: scratch lane, `mine_hold`, sounds, signed and grouped scroll, kiai, breaks, bookmarks, and layers. |
 | `coincident-mine.bmir` | Valid core objects that must produce at least the core coincident mine/playable warning. It is not an invalid-object fixture. |
 
 `boundaries.bmir` is also the extension-number-focused valid fixture. Its
@@ -53,6 +54,8 @@ that a collecting validator can check multiple locations.
 | `asset-sha256.bmir` | Uppercase hexadecimal in a checksum. |
 | `extension-keys.bmir` | Missing namespace/name separators or components and whitespace in extension keys at both map levels. |
 | `timing-empty.bmir` | Empty required timing-point array. |
+| `features-in-v1-0.bmir` | v1.1 `features` and `mine_hold` in a document which claims version 1.0. |
+| `unknown-feature-member.bmir` | Unknown member inside `features.layout`. |
 | `scroll-fields.bmir` | Nonpositive multipliers and unknown interpolation/curve fields. |
 
 Duplicate JSON object keys need a raw-codec fixture harness rather than an
@@ -74,6 +77,7 @@ hide precisely the limits that a real `Chart::validate` must implement.
 | `overlapping-hold.bmir` | A hold tail cannot extend beyond the next playable head on that lane. Unsorted input does not excuse the overlap. |
 | `duplicate-timing-time.bmir` | Timing timestamps are unique even when the two states are identical. |
 | `timing-does-not-cover-events.bmir` | The earliest timing point must cover both the early object and explicit scroll point. |
+| `feature-unknown-object.bmir` | A sound entry refers to an object which does not exist. |
 | `duplicate-scroll-time.bmir` | Scroll timestamps are unique even when multipliers match. |
 
 ## Expected target documents

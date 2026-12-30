@@ -29,7 +29,7 @@ fn handwritten_reference_anchors_all_three_overkey_views() {
     assert_eq!(full.title, "T");
     assert_eq!(full.audio_filename, "audio.mp3");
     assert_eq!(full.key_count, 7);
-    assert_eq!(full.frontend_key_count(), 7);
+    assert_eq!(full.key_count, 7);
     assert_eq!(
         full.notes,
         [
@@ -73,12 +73,12 @@ fn handwritten_reference_anchors_all_three_overkey_views() {
 }
 
 #[test]
-fn current_header_support_is_an_explicit_set_not_a_range() {
-    for key_count in 4..=7 {
+fn current_header_support_covers_one_to_ten_keys() {
+    for key_count in 0..=11 {
         let text = REFERENCE_OSU.replace("CircleSize:7", &format!("CircleSize:{key_count}"));
         assert_eq!(
             probe_beatmap(&text).is_supported(),
-            matches!(key_count, 4 | 7),
+            (1..=10).contains(&key_count),
             "{key_count}K support disagrees with BeatmapHeader::isSupported"
         );
     }

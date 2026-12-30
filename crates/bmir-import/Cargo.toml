@@ -1,0 +1,22 @@
+[package]
+name = "bmir-import"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Import .osu and .qua mania charts into BMIR"
+
+[dependencies]
+bmir-core.workspace = true
+bmir-osu.workspace = true
+bmir-quaver.workspace = true
+bmir-target.workspace = true
+serde.workspace = true
+serde_yml.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

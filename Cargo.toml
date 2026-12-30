@@ -14,6 +14,8 @@ bmir-target = { path = "crates/bmir-target" }
 bmir-osu = { path = "crates/bmir-osu" }
 bmir-quaver = { path = "crates/bmir-quaver" }
 bmir-overkey = { path = "crates/bmir-overkey" }
+bmir-import = { path = "crates/bmir-import" }
+bmir-dsl = { path = "crates/bmir-dsl" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yml = "0.0.12"

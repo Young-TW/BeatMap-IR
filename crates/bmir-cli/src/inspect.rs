@@ -41,7 +41,7 @@ impl<'a> InspectJson<'a> {
             match object.kind {
                 ObjectKind::Tap { .. } => tap_count += 1,
                 ObjectKind::Hold { .. } => hold_count += 1,
-                ObjectKind::Mine { .. } => mine_count += 1,
+                ObjectKind::Mine { .. } | ObjectKind::MineHold { .. } => mine_count += 1,
             }
         }
         let time = |value: Option<bmir_core::Time>| value.map(|time| time.get().to_string());

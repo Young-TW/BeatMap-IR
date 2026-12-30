@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-//! An independent Rust mirror of `OverKey` fb73e7e's `.osu` readers.
+//! An independent Rust mirror of `OverKey` 5a1ada6's `.osu` readers.
 //!
 //! This is a test oracle, not production parsing code. In particular it keeps
 //! `OverKey`'s ordinary-metadata trimming, tap `-1` end sentinel, x-to-column
@@ -33,9 +33,9 @@ pub struct ProbeView {
 }
 
 impl ProbeView {
-    /// `BeatmapHeader::isSupported`: exactly mania 4K or 7K.
+    /// `BeatmapHeader::isSupported`: mania with 1 to 10 keys.
     pub const fn is_supported(&self) -> bool {
-        self.mode == 3 && (self.key_count == 4 || self.key_count == 7)
+        self.mode == 3 && self.key_count >= 1 && self.key_count <= 10
     }
 
     /// `BeatmapHeader::label`.
@@ -69,19 +69,16 @@ pub struct DecodedNote {
     pub raw_x: i32,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FullView {
     pub title: String,
     pub audio_filename: String,
     pub key_count: i32,
     pub notes: Vec<DecodedNote>,
-}
-
-impl FullView {
-    /// GUI/TUI gameplay profile selection (`map.keyCount == 4 ? 4 : 7`).
-    pub const fn frontend_key_count(&self) -> i32 {
-        if self.key_count == 4 { 4 } else { 7 }
-    }
+    /// Time and limited beat length in milliseconds.
+    pub timing_points: Vec<(f64, f64)>,
+    /// Time and limited scroll multiplier.
+    pub scroll_points: Vec<(f64, f64)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -169,6 +166,8 @@ pub fn load_beatmap(text: &str) -> Result<FullView, DecodeError> {
     let mut audio_filename = String::new();
     let mut parsed_key_count = 0;
     let mut notes = Vec::new();
+    let mut timing_points = Vec::new();
+    let mut scroll_points = Vec::new();
     let mut section = "";
 
     for (line_index, raw_line) in text.lines().enumerate() {
@@ -190,6 +189,16 @@ pub fn load_beatmap(text: &str) -> Result<FullView, DecodeError> {
             }
             "[Difficulty]" if line.starts_with("CircleSize") => {
                 parsed_key_count = required_stoi(key_value(line), line_number)?;
+            }
+            "[TimingPoints]" => {
+                let mut fields = line.split(',').map(str::parse::<f64>);
+                if let (Some(Ok(time)), Some(Ok(beat))) = (fields.next(), fields.next()) {
+                    if beat < 0.0 {
+                        scroll_points.push((time, (-100.0 / beat).clamp(0.01, 10.0)));
+                    } else if beat > 0.0 {
+                        timing_points.push((time, beat.clamp(6.0, 60_000.0)));
+                    }
+                }
             }
             "[HitObjects]" => {
                 let tokens: Vec<_> = line.split(',').collect();
@@ -236,6 +245,8 @@ pub fn load_beatmap(text: &str) -> Result<FullView, DecodeError> {
             7
         },
         notes,
+        timing_points,
+        scroll_points,
     })
 }
 

@@ -79,7 +79,17 @@ fn replay_traced(
     // the denormalized transition algorithm. This branch is useful to public
     // callers even though BMIR emission always supplies false.
     if sorted.bpm_does_not_affect_scroll_velocity {
-        validate_final(document.initial_scroll_velocity, &sorted.slider_velocities)?;
+        // Normalized documents may stop or reverse, so only finiteness matters.
+        for (start, multiplier) in sorted
+            .slider_velocities
+            .iter()
+            .map(|slider| (slider.start_time, slider.multiplier))
+            .chain([(0.0, document.initial_scroll_velocity)])
+        {
+            if !multiplier.is_finite() {
+                return Err(invalid_candidate(start, multiplier));
+            }
+        }
         return Ok((
             NormalizationReplay {
                 common_bpm,
@@ -418,6 +428,7 @@ mod tests {
                     end_time: 0,
                     lane: (index % 4 + 1) as i32,
                     object_type: HitObjectType::Normal,
+                    ..HitObject::default()
                 })
                 .collect(),
             ..QuaDocument::default()
@@ -499,6 +510,7 @@ mod tests {
             end_time: 10_000,
             lane: 1,
             object_type: HitObjectType::Normal,
+            ..HitObject::default()
         });
         assert_eq!(get_common_bpm(&hold), 150.0);
         hold.hit_objects[0].end_time = 9_999;

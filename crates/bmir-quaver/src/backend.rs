@@ -5,11 +5,11 @@
 
 use bmir_core::{Chart, Diagnostic, ObjectId, OutputPath, TargetId, Time};
 use bmir_target::{
-    ControlTimePrecision, Emission, EmitFailure, EmitOptions, KeyCountPredicate, LoweredNumber,
-    LoweredObjectKind, LoweredTargetChart, LoweredTime, Lowering, LoweringReport, NumericPrecision,
-    ObjectKindCapability, OutputFile, ScrollCapability, Target, TargetBackend, TargetDescriptor,
-    TargetOptions, TargetScrollValueKind, TargetTempoKind, default_chart_output,
-    flattened_asset_name, media_output_plan, metadata_location, quantize_for, sort_diagnostics,
+    ControlTimePrecision, Emission, EmitFailure, EmitOptions, Feature, KeyCountPredicate,
+    LoweredNumber, LoweredObjectKind, LoweredTargetChart, LoweredTime, Lowering, LoweringReport,
+    NumericPrecision, ObjectKindCapability, OutputFile, ScrollCapability, Target, TargetBackend,
+    TargetDescriptor, TargetOptions, TargetScrollValueKind, TargetTempoKind, default_chart_output,
+    feature_output_plan, flattened_asset_name, metadata_location, quantize_for, sort_diagnostics,
     target_error, target_error_at,
 };
 
@@ -19,7 +19,7 @@ use crate::{
 };
 
 pub const QUAVER_TARGET_NAME: &str = "quaver-v1";
-pub const QUAVER_BACKEND_VERSION: &str = "1";
+pub const QUAVER_BACKEND_VERSION: &str = "2";
 
 /// Fully lowered target model. `document` remains denormalized even though
 /// `normalization.normalized` contains the successful runtime replay clone.
@@ -57,6 +57,27 @@ impl Default for QuaverBackend {
             NumericPrecision::FiniteF32,
         );
         QUAVER_BACKEND_VERSION.clone_into(&mut descriptor.backend_version);
+        descriptor.scratch_is_extra_key = true;
+        descriptor.features = [
+            Feature::Genre,
+            Feature::Description,
+            Feature::OnlineIds,
+            Feature::ScratchLast,
+            Feature::Banner,
+            Feature::HideBarlines,
+            Feature::HitsoundFlags,
+            Feature::KeySound,
+            Feature::MultipleKeySounds,
+            Feature::RateIndependentSamples,
+            Feature::SoundEvents,
+            Feature::Bookmarks,
+            Feature::BookmarkDetails,
+            Feature::EditorLayers,
+            Feature::SignedScroll,
+            Feature::SpeedFactors,
+            Feature::ScrollGroups,
+        ]
+        .into();
         Self { descriptor }
     }
 }
@@ -64,6 +85,11 @@ impl Default for QuaverBackend {
 impl QuaverBackend {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Use the `.qua` lowering for a compatible game with its own limits.
+    pub fn with_descriptor(descriptor: TargetDescriptor) -> Self {
+        Self { descriptor }
     }
 
     /// Core validation → shared quantization → complete Quaver model → runtime
@@ -89,7 +115,7 @@ impl QuaverBackend {
             output_path,
             diagnostics,
             report,
-            lowered: _,
+            lowered,
         } = lowered;
         let mut bytes = Vec::new();
         serialize_qua_document(&document, &mut bytes).map_err(|error| {
@@ -99,9 +125,11 @@ impl QuaverBackend {
                 format!("validated Quaver model could not be encoded: {error}"),
             )])
         })?;
-        let plan = media_output_plan(
+        let plan = feature_output_plan(
             self.descriptor.id.clone(),
             chart,
+            &lowered.features,
+            Vec::new(),
             vec![OutputFile {
                 path: output_path,
                 bytes,
@@ -176,7 +204,7 @@ fn lower_chart(
         diagnostics.push(target_error(
             backend.descriptor.id.clone(),
             "E_TARGET_OPTIONS",
-            format!("{QUAVER_TARGET_NAME} requires TargetOptions::Quaver"),
+            format!("{} requires TargetOptions::Quaver", backend.descriptor.id),
         ));
         return Err(EmitFailure::new(diagnostics));
     }
@@ -251,6 +279,12 @@ fn lower_chart(
     };
     document.audio_file = audio_file;
     document.background_file = background_file;
+    if let Err(diagnostic) =
+        crate::features::apply(&mut document, chart, &lowered, &backend.descriptor)
+    {
+        diagnostics.push(diagnostic);
+        return Err(EmitFailure::new(diagnostics));
+    }
 
     // This is executed for explicit and null scroll alike. It is before byte
     // generation and bundle planning, so an error cannot return partial output.
@@ -286,7 +320,9 @@ fn build_document(
     chart: &Chart,
     lowered: &LoweredTargetChart,
 ) -> Result<QuaDocument, Diagnostic> {
-    let mode = GameMode::from_key_count(lowered.key_count.get()).ok_or_else(|| {
+    let has_scratch_key = lowered.features.layout.scratch_lane.is_some();
+    let mode_keys = lowered.key_count.get() - u32::from(has_scratch_key);
+    let mode = GameMode::from_key_count(mode_keys).ok_or_else(|| {
         target_error(
             target.clone(),
             "E_TARGET_KEY_COUNT",
@@ -294,7 +330,7 @@ fn build_document(
         )
     })?;
 
-    let key_count = i32::try_from(mode.key_count()).map_err(|_| {
+    let key_count = i32::try_from(lowered.key_count.get()).map_err(|_| {
         target_error(
             target.clone(),
             "E_TARGET_KEY_COUNT",
@@ -334,12 +370,21 @@ fn build_document(
                 has_mines = true;
                 (integer_time(event.lowered_time)?, 0, HitObjectType::Mine)
             }
+            LoweredObjectKind::MineHold { start, end } => {
+                has_mines = true;
+                (
+                    integer_time(start.lowered_time)?,
+                    integer_time(end.lowered_time)?,
+                    HitObjectType::Mine,
+                )
+            }
         };
         hit_objects.push(HitObject {
             start_time,
             end_time,
             lane,
             object_type,
+            ..crate::features::object_fields(object.id, &lowered.features)
         });
     }
 
@@ -370,7 +415,11 @@ fn build_document(
             bpm: float_number(point.tempo.value.lowered)?,
             signature,
             // Never rely on the official zero-value/default restoration path.
-            hidden: false,
+            hidden: lowered
+                .features
+                .presentation
+                .barlines
+                .contains_key(&point.event.original_time),
         });
     }
 
@@ -409,13 +458,14 @@ fn build_document(
         audio_file: String::new(),
         background_file: String::new(),
         song_preview_time,
-        tags: metadata.tags.iter().cloned().collect::<Vec<_>>().join(" "),
-        has_scratch_key: false,
+        tags: chart.tag_line(),
+        has_scratch_key,
         timing_points,
         bpm_does_not_affect_scroll_velocity: false,
         initial_scroll_velocity: 0.0,
         slider_velocities,
         hit_objects,
+        ..QuaDocument::default()
     })
 }
 
@@ -478,7 +528,7 @@ fn object_error(target: &TargetId, id: ObjectId, time: Time, message: &str) -> D
     )
 }
 
-fn flattened_media_name(
+pub(crate) fn flattened_media_name(
     target: &TargetId,
     asset: Option<&bmir_core::AssetRef>,
     path: &str,

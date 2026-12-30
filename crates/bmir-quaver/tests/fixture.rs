@@ -23,6 +23,13 @@ fn options() -> EmitOptions {
     EmitOptions::new(TargetOptions::Quaver(QuaverOptions))
 }
 
+/// Quaver omits `EndTime` when it is zero.
+fn end_time(object: &serde_yml::Value) -> Option<i64> {
+    object
+        .get("EndTime")
+        .map_or(Some(0), serde_yml::Value::as_i64)
+}
+
 #[test]
 fn hand_derived_complete_fixture_matches_semantics_and_bytes() {
     let chart = bmir_core::read_str(COMPLETE_BMIR).expect("the hand-authored BMIR fixture parses");
@@ -65,10 +72,10 @@ fn hand_derived_complete_fixture_matches_semantics_and_bytes() {
     ];
     for (object, (start, end, lane, object_type)) in hit_objects.iter().zip(expected_objects) {
         assert!(object["StartTime"].as_i64().is_some());
-        assert!(object["EndTime"].as_i64().is_some());
+        assert!(end_time(object).is_some());
         assert!(object["Lane"].as_i64().is_some());
         assert_eq!(object["StartTime"].as_i64(), Some(start));
-        assert_eq!(object["EndTime"].as_i64(), Some(end));
+        assert_eq!(end_time(object), Some(end));
         assert_eq!(object["Lane"].as_i64(), Some(lane));
         assert_eq!(object["Type"].as_str(), Some(object_type));
     }

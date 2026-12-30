@@ -1,16 +1,19 @@
 //! Strict BMIR v1 JSON decoding and deterministic canonical/pretty encoding.
 
 use crate::{
-    AssetRef, Chart, ChartObject, ExtensionKey, ExtensionMap, ExtensionValue, FormatTag,
+    AssetRef, Chart, ChartObject, ExtensionKey, ExtensionMap, ExtensionValue, Features, FormatTag,
     FormatVersion, JsonNumberToken, KeyCount, Lane, Media, Metadata, ObjectId, ObjectKind,
     PositiveRational, Rational, ReadError, ReadErrorKind, ScrollMap, ScrollPoint, Time,
-    TimingPoint, VersionError, WriteError, json::parse_json, validate_for_emit,
+    TimingPoint, VersionError, WriteError,
+    features_codec::{features_from_value, features_to_value},
+    json::parse_json,
+    validate_for_emit,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::num::{NonZeroU16, NonZeroU32};
 
-type JsonObject = BTreeMap<String, ExtensionValue>;
+pub(crate) type JsonObject = BTreeMap<String, ExtensionValue>;
 
 /// Reads one strict UTF-8 `.bmir` JSON document from a reader.
 ///
@@ -150,6 +153,7 @@ fn chart_from_value(value: ExtensionValue) -> Result<Chart, ReadError> {
             "timing",
             "scroll",
             "objects",
+            "features",
             "extensions",
         ],
     )?;
@@ -180,7 +184,7 @@ fn chart_from_value(value: ExtensionValue) -> Result<Chart, ReadError> {
         return Err(ReadError::at_path(
             ReadErrorKind::UnsupportedVersion,
             version_path,
-            format!("UnsupportedVersion: {version}; this reader supports 1.0"),
+            format!("UnsupportedVersion: {version}; this reader supports up to 1.1"),
         ));
     }
     let metadata = metadata_from_value(required(&mut object, "metadata", &path)?)?;
@@ -191,6 +195,13 @@ fn chart_from_value(value: ExtensionValue) -> Result<Chart, ReadError> {
         .remove("scroll")
         .map_or(Ok(None), |value| scroll_from_value(value, "$.scroll"))?;
     let objects = objects_from_value(required(&mut object, "objects", &path)?)?;
+    let features = match object.remove("features") {
+        Some(_) if version == FormatVersion::V1_0 => {
+            return Err(unknown_field(&path, "features"));
+        }
+        None | Some(ExtensionValue::Null) => Features::default(),
+        Some(value) => features_from_value(value, "$.features")?,
+    };
     let extensions =
         extensions_from_value(required(&mut object, "extensions", &path)?, "$.extensions")?;
     debug_assert!(object.is_empty());
@@ -203,6 +214,7 @@ fn chart_from_value(value: ExtensionValue) -> Result<Chart, ReadError> {
         timing,
         scroll,
         objects,
+        features,
         extensions,
     })
 }
@@ -287,23 +299,25 @@ fn optional_asset(
 ) -> Result<Option<AssetRef>, ReadError> {
     match value {
         None | Some(ExtensionValue::Null) => Ok(None),
-        Some(value) => {
-            let mut object = into_core_object(value, path, &["path", "sha256"])?;
-            let asset_path = parse_text(
-                required(&mut object, "path", path)?,
-                &format!("{path}.path"),
-            )?;
-            let sha256 = match object.remove("sha256") {
-                None | Some(ExtensionValue::Null) => None,
-                Some(value) => Some(parse_text(value, &format!("{path}.sha256"))?),
-            };
-            debug_assert!(object.is_empty());
-            Ok(Some(AssetRef {
-                path: asset_path,
-                sha256,
-            }))
-        }
+        Some(value) => asset_from_value(value, path).map(Some),
     }
+}
+
+pub(crate) fn asset_from_value(value: ExtensionValue, path: &str) -> Result<AssetRef, ReadError> {
+    let mut object = into_core_object(value, path, &["path", "sha256"])?;
+    let asset_path = parse_text(
+        required(&mut object, "path", path)?,
+        &format!("{path}.path"),
+    )?;
+    let sha256 = match object.remove("sha256") {
+        None | Some(ExtensionValue::Null) => None,
+        Some(value) => Some(parse_text(value, &format!("{path}.sha256"))?),
+    };
+    debug_assert!(object.is_empty());
+    Ok(AssetRef {
+        path: asset_path,
+        sha256,
+    })
 }
 
 fn timing_from_value(value: ExtensionValue) -> Result<Vec<TimingPoint>, ReadError> {
@@ -448,7 +462,7 @@ fn kind_from_value(value: ExtensionValue, path: &str) -> Result<ObjectKind, Read
                 Ok(ObjectKind::Mine { at })
             }
         }
-        "hold" => {
+        "hold" | "mine_hold" => {
             reject_kind_unknown(&object, &["start_us", "end_us"], path)?;
             let start = parse_time(
                 required(&mut object, "start_us", path)?,
@@ -459,7 +473,11 @@ fn kind_from_value(value: ExtensionValue, path: &str) -> Result<ObjectKind, Read
                 &format!("{path}.end_us"),
             )?;
             debug_assert!(object.is_empty());
-            Ok(ObjectKind::Hold { start, end })
+            if kind == "hold" {
+                Ok(ObjectKind::Hold { start, end })
+            } else {
+                Ok(ObjectKind::MineHold { start, end })
+            }
         }
         _ => Err(ReadError::at_path(
             ReadErrorKind::Type,
@@ -520,13 +538,17 @@ fn parse_nonzero_u16(value: ExtensionValue, path: &str) -> Result<NonZeroU16, Re
     })
 }
 
-fn parse_json_u32(value: ExtensionValue, path: &str) -> Result<u32, ReadError> {
+pub(crate) fn parse_json_u32(value: ExtensionValue, path: &str) -> Result<u32, ReadError> {
     let value = parse_json_unsigned(value, path, u64::from(u32::MAX))?;
     u32::try_from(value)
         .map_err(|_| ReadError::at_path(ReadErrorKind::Numeric, path, "JSON integer exceeds u32"))
 }
 
-fn parse_json_unsigned(value: ExtensionValue, path: &str, maximum: u64) -> Result<u64, ReadError> {
+pub(crate) fn parse_json_unsigned(
+    value: ExtensionValue,
+    path: &str,
+    maximum: u64,
+) -> Result<u64, ReadError> {
     let ExtensionValue::Number(token) = value else {
         return Err(type_error(path, "JSON integer"));
     };
@@ -550,7 +572,7 @@ fn parse_json_unsigned(value: ExtensionValue, path: &str, maximum: u64) -> Resul
     Ok(value)
 }
 
-fn parse_time(value: ExtensionValue, path: &str) -> Result<Time, ReadError> {
+pub(crate) fn parse_time(value: ExtensionValue, path: &str) -> Result<Time, ReadError> {
     let text = expect_string(value, path)?;
     if !crate::rational::valid_canonical_signed_decimal(&text) {
         return Err(number_string_error(
@@ -568,7 +590,7 @@ fn parse_time(value: ExtensionValue, path: &str) -> Result<Time, ReadError> {
     })
 }
 
-fn parse_object_id(value: ExtensionValue, path: &str) -> Result<ObjectId, ReadError> {
+pub(crate) fn parse_object_id(value: ExtensionValue, path: &str) -> Result<ObjectId, ReadError> {
     let text = expect_string(value, path)?;
     if !crate::rational::valid_canonical_unsigned_decimal(&text) {
         return Err(number_string_error(
@@ -586,7 +608,7 @@ fn parse_object_id(value: ExtensionValue, path: &str) -> Result<ObjectId, ReadEr
     })
 }
 
-fn parse_positive_rational(
+pub(crate) fn parse_positive_rational(
     value: ExtensionValue,
     path: &str,
 ) -> Result<PositiveRational, ReadError> {
@@ -595,7 +617,7 @@ fn parse_positive_rational(
         .map_err(|error| ReadError::at_path(ReadErrorKind::Numeric, path, error.to_string()))
 }
 
-fn parse_rational(value: ExtensionValue, path: &str) -> Result<Rational, ReadError> {
+pub(crate) fn parse_rational(value: ExtensionValue, path: &str) -> Result<Rational, ReadError> {
     let text = expect_string(value, path)?;
     let rational = text
         .parse::<Rational>()
@@ -631,14 +653,17 @@ fn parse_text(value: ExtensionValue, path: &str) -> Result<String, ReadError> {
     expect_string(value, path)
 }
 
-fn expect_string(value: ExtensionValue, path: &str) -> Result<String, ReadError> {
+pub(crate) fn expect_string(value: ExtensionValue, path: &str) -> Result<String, ReadError> {
     match value {
         ExtensionValue::String(value) => Ok(value),
         _ => Err(type_error(path, "string")),
     }
 }
 
-fn expect_array(value: ExtensionValue, path: &str) -> Result<Vec<ExtensionValue>, ReadError> {
+pub(crate) fn expect_array(
+    value: ExtensionValue,
+    path: &str,
+) -> Result<Vec<ExtensionValue>, ReadError> {
     match value {
         ExtensionValue::Array(value) => Ok(value),
         _ => Err(type_error(path, "array")),
@@ -669,7 +694,7 @@ fn required(object: &mut JsonObject, key: &str, path: &str) -> Result<ExtensionV
     })
 }
 
-fn unknown_field(path: &str, key: &str) -> ReadError {
+pub(crate) fn unknown_field(path: &str, key: &str) -> ReadError {
     ReadError::at_path(
         ReadErrorKind::UnknownField,
         format!("{path}.{key}"),
@@ -677,7 +702,7 @@ fn unknown_field(path: &str, key: &str) -> ReadError {
     )
 }
 
-fn type_error(path: &str, expected: &str) -> ReadError {
+pub(crate) fn type_error(path: &str, expected: &str) -> ReadError {
     ReadError::at_path(
         ReadErrorKind::Type,
         path,
@@ -722,6 +747,9 @@ fn chart_to_value(chart: &Chart) -> ExtensionValue {
                 .collect(),
         ),
     );
+    if !chart.features.is_empty() {
+        root.insert("features".to_owned(), features_to_value(&chart.features));
+    }
     root.insert(
         "extensions".to_owned(),
         extensions_to_value(&chart.extensions),
@@ -776,7 +804,7 @@ fn media_to_value(media: &Media) -> ExtensionValue {
     ExtensionValue::Object(object)
 }
 
-fn asset_to_value(asset: &AssetRef) -> ExtensionValue {
+pub(crate) fn asset_to_value(asset: &AssetRef) -> ExtensionValue {
     let mut object = JsonObject::new();
     object.insert("path".to_owned(), string(&asset.path));
     object.insert("sha256".to_owned(), optional_text(asset.sha256.as_deref()));
@@ -834,8 +862,13 @@ fn object_to_value(object: &ChartObject) -> ExtensionValue {
             kind.insert("type".to_owned(), string("tap"));
             kind.insert("at_us".to_owned(), string(at.to_string()));
         }
-        ObjectKind::Hold { start, end } => {
-            kind.insert("type".to_owned(), string("hold"));
+        ObjectKind::Hold { start, end } | ObjectKind::MineHold { start, end } => {
+            let name = if object.kind.is_hold() {
+                "hold"
+            } else {
+                "mine_hold"
+            };
+            kind.insert("type".to_owned(), string(name));
             kind.insert("start_us".to_owned(), string(start.to_string()));
             kind.insert("end_us".to_owned(), string(end.to_string()));
         }
@@ -865,11 +898,11 @@ fn optional_text(value: Option<&str>) -> ExtensionValue {
     value.map_or(ExtensionValue::Null, string)
 }
 
-fn string(value: impl AsRef<str>) -> ExtensionValue {
+pub(crate) fn string(value: impl AsRef<str>) -> ExtensionValue {
     ExtensionValue::String(value.as_ref().to_owned())
 }
 
-fn number(value: String) -> ExtensionValue {
+pub(crate) fn number(value: String) -> ExtensionValue {
     ExtensionValue::Number(
         JsonNumberToken::new(value).expect("core integer formatting always follows JSON grammar"),
     )
@@ -1070,7 +1103,7 @@ mod tests {
     #[test]
     fn version_and_trailing_input_are_checked() {
         let canonical = to_string_canonical(&Chart::default()).unwrap();
-        let future = canonical.replace("\"version\":\"1.0\"", "\"version\":\"1.1\"");
+        let future = canonical.replace("\"version\":\"1.0\"", "\"version\":\"1.2\"");
         assert_eq!(
             read_str(&future).unwrap_err().kind,
             ReadErrorKind::UnsupportedVersion

@@ -60,6 +60,8 @@ pub fn validate(chart: &Chart) -> ValidationReport {
         );
     }
 
+    crate::features_validation::validate_features(chart, &mut diagnostics);
+
     ValidationReport::from_diagnostics(diagnostics)
 }
 
@@ -195,7 +197,9 @@ fn validate_object_shape(
             ),
         );
     }
-    if let crate::ObjectKind::Hold { start, end } = object.kind {
+    if let crate::ObjectKind::Hold { start, end } | crate::ObjectKind::MineHold { start, end } =
+        object.kind
+    {
         if end <= start {
             diagnostics.push(
                 Diagnostic::error(
@@ -377,7 +381,7 @@ fn validate_timing_coverage(
                 object_location(index, object).with_json_path(format!("$.objects[{index}].kind")),
             );
         }
-        if object.kind.is_hold() && object.end_time() < first_at {
+        if object.end_time() != object.start_time() && object.end_time() < first_at {
             let mut location = object_location(index, object).with_time(object.end_time());
             location.json_path = Some(format!("$.objects[{index}].kind.end_us"));
             uncovered.push(location);
@@ -453,7 +457,7 @@ fn validate_metadata(metadata: &Metadata, diagnostics: &mut Vec<Diagnostic>) {
     }
 }
 
-fn validate_metadata_text(path: &str, value: &str, diagnostics: &mut Vec<Diagnostic>) {
+pub(crate) fn validate_metadata_text(path: &str, value: &str, diagnostics: &mut Vec<Diagnostic>) {
     if let Some(character) = value.chars().find(|character| character.is_control()) {
         diagnostics.push(
             Diagnostic::error(
@@ -469,7 +473,11 @@ fn validate_metadata_text(path: &str, value: &str, diagnostics: &mut Vec<Diagnos
     }
 }
 
-fn validate_asset(asset: &crate::AssetRef, path: &str, diagnostics: &mut Vec<Diagnostic>) {
+pub(crate) fn validate_asset(
+    asset: &crate::AssetRef,
+    path: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
     let candidate = &asset.path;
     let mut reasons = Vec::new();
     if candidate.is_empty() {

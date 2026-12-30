@@ -212,7 +212,7 @@ fn every_negative_preview_is_rejected_before_rounding() {
 }
 
 #[test]
-fn negative_retained_object_timing_and_scroll_times_are_rejected() {
+fn negative_object_times_are_rejected_for_every_kind() {
     let mut chart = chart(2);
     chart.timing[0].at = Time(-3_000_000);
     chart.objects = vec![
@@ -239,7 +239,7 @@ fn negative_retained_object_timing_and_scroll_times_are_rejected() {
             .iter()
             .filter(|diagnostic| diagnostic.code.as_str() == "E_TARGET_TIME_RANGE")
             .count()
-            >= 5
+            >= 3
     );
 }
 
@@ -686,7 +686,7 @@ fn check_is_the_same_pure_pipeline_as_emit() {
     );
     assert_eq!(backend.descriptor().id.as_str(), "quaver-v1");
     assert_eq!(backend.descriptor().extension, "qua");
-    assert_eq!(backend.descriptor().backend_version, "1");
+    assert_eq!(backend.descriptor().backend_version, "2");
     assert!(!backend.descriptor().allow_empty);
     assert!(backend.descriptor().supports_mines_natively());
     assert!(backend.descriptor().supports_scroll_natively());

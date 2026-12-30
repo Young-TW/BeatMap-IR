@@ -224,26 +224,31 @@ mod tests {
                     beat_length_ms: 500.0,
                     meter: 3,
                     uninherited: true,
+                    effects: 0,
                 },
                 OsuTimingPoint {
                     time_ms: 0.0,
                     beat_length_ms: -50.0,
                     meter: 4,
                     uninherited: false,
+                    effects: 0,
                 },
                 OsuTimingPoint {
                     time_ms: 1000.0,
                     beat_length_ms: 400.0,
                     meter: 7,
                     uninherited: true,
+                    effects: 0,
                 },
                 OsuTimingPoint {
                     time_ms: 1000.0,
                     beat_length_ms: -40.0,
                     meter: 4,
                     uninherited: false,
+                    effects: 0,
                 },
             ],
+            extras: crate::OsuExtras::default(),
             hit_objects: Vec::new(),
         };
         let parsed = parse_osu(&encode_osu_file_string(&file).unwrap());

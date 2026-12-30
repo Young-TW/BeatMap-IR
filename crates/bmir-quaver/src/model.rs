@@ -3,7 +3,7 @@
 //! The serializer owns all quoting and scalar formatting. In particular, no
 //! metadata string is interpolated into YAML syntax by the backend.
 
-use std::{fmt, io::Write};
+use std::{collections::BTreeMap, fmt, io::Write};
 
 use serde::{Deserialize, Serialize};
 
@@ -91,8 +91,9 @@ impl fmt::Display for GameMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum HitObjectType {
+    #[default]
     Normal,
     Mine,
 }
@@ -138,18 +139,102 @@ pub struct SliderVelocity {
     pub multiplier: f32,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct HitObject {
     #[serde(rename = "StartTime")]
     pub start_time: i32,
-    #[serde(rename = "EndTime")]
+    /// Zero, which is omitted, means that the object has no tail.
+    #[serde(rename = "EndTime", default, skip_serializing_if = "is_default")]
     pub end_time: i32,
     #[serde(rename = "Lane")]
     pub lane: i32,
     #[serde(rename = "Type")]
     pub object_type: HitObjectType,
+    /// Comma-separated flag names, for example `Whistle, Clap`. `OverKey` does
+    /// not read the numeric form. `None` means normal.
+    #[serde(rename = "HitSound", default, skip_serializing_if = "Option::is_none")]
+    pub hit_sound: Option<String>,
+    #[serde(rename = "KeySounds", default, skip_serializing_if = "Vec::is_empty")]
+    pub key_sounds: Vec<KeySound>,
+    #[serde(rename = "EditorLayer", default, skip_serializing_if = "is_default")]
+    pub editor_layer: u32,
+    #[serde(
+        rename = "TimingGroup",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub timing_group: Option<String>,
 }
 
+/// One-based sample index and volume percentage.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct KeySound {
+    #[serde(rename = "Sample")]
+    pub sample: u32,
+    #[serde(rename = "Volume")]
+    pub volume: u8,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct SoundEffect {
+    #[serde(rename = "StartTime")]
+    pub start_time: f32,
+    #[serde(rename = "Sample")]
+    pub sample: u32,
+    #[serde(rename = "Volume")]
+    pub volume: u8,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CustomAudioSample {
+    #[serde(rename = "Path")]
+    pub path: String,
+    #[serde(rename = "UnaffectedByRate")]
+    pub unaffected_by_rate: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EditorLayer {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Hidden")]
+    pub hidden: bool,
+    #[serde(rename = "ColorRgb", default, skip_serializing_if = "Option::is_none")]
+    pub color_rgb: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Bookmark {
+    #[serde(rename = "StartTime")]
+    pub start_time: i32,
+    #[serde(rename = "Note", default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(rename = "ColorRgb", default, skip_serializing_if = "Option::is_none")]
+    pub color_rgb: Option<String>,
+}
+
+/// A non-default scroll group. Its velocities never depend on BPM.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct ScrollGroup {
+    #[serde(rename = "InitialScrollVelocity", default)]
+    pub initial_scroll_velocity: f32,
+    #[serde(rename = "ScrollVelocities", default)]
+    pub scroll_velocities: Vec<SliderVelocity>,
+    #[serde(rename = "ScrollSpeedFactors", default)]
+    pub scroll_speed_factors: Vec<SliderVelocity>,
+    #[serde(rename = "ColorRgb", default, skip_serializing_if = "Option::is_none")]
+    pub color_rgb: Option<String>,
+}
+
+/// Serialized with the `!ScrollGroup` YAML tag which Quaver requires.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub enum TimingGroup {
+    ScrollGroup(ScrollGroup),
+}
+
+/// Fields are declared in the order used by Quaver. `OverKey` reads files line by
+/// line and needs the samples before the objects.
+///
 /// Complete target-local document used both for encoding and runtime replay.
 /// `initial_scroll_velocity` is zero (and omitted in YAML) for denormalized
 /// documents. A normalized replay clone carries the computed nonzero value.
@@ -157,6 +242,22 @@ pub struct HitObject {
 pub struct QuaDocument {
     #[serde(rename = "QuaVersion")]
     pub qua_version: i32,
+    #[serde(rename = "AudioFile")]
+    pub audio_file: String,
+    #[serde(rename = "SongPreviewTime")]
+    pub song_preview_time: i32,
+    #[serde(rename = "BackgroundFile")]
+    pub background_file: String,
+    #[serde(
+        rename = "BannerFile",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub banner_file: Option<String>,
+    #[serde(rename = "MapId", default, skip_serializing_if = "Option::is_none")]
+    pub map_id: Option<u64>,
+    #[serde(rename = "MapSetId", default, skip_serializing_if = "Option::is_none")]
+    pub map_set_id: Option<u64>,
     #[serde(rename = "Mode")]
     pub mode: GameMode,
     #[serde(rename = "Title")]
@@ -165,22 +266,20 @@ pub struct QuaDocument {
     pub artist: String,
     #[serde(rename = "Source")]
     pub source: String,
+    #[serde(rename = "Tags")]
+    pub tags: String,
     #[serde(rename = "Creator")]
     pub creator: String,
     #[serde(rename = "DifficultyName")]
     pub difficulty_name: String,
-    #[serde(rename = "AudioFile")]
-    pub audio_file: String,
-    #[serde(rename = "BackgroundFile")]
-    pub background_file: String,
-    #[serde(rename = "SongPreviewTime")]
-    pub song_preview_time: i32,
-    #[serde(rename = "Tags")]
-    pub tags: String,
-    #[serde(rename = "HasScratchKey")]
-    pub has_scratch_key: bool,
-    #[serde(rename = "TimingPoints")]
-    pub timing_points: Vec<TimingPoint>,
+    #[serde(
+        rename = "Description",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<String>,
+    #[serde(rename = "Genre", default, skip_serializing_if = "Option::is_none")]
+    pub genre: Option<String>,
     #[serde(rename = "BPMDoesNotAffectScrollVelocity")]
     pub bpm_does_not_affect_scroll_velocity: bool,
     #[serde(
@@ -189,10 +288,46 @@ pub struct QuaDocument {
         skip_serializing_if = "is_zero"
     )]
     pub initial_scroll_velocity: f32,
+    #[serde(rename = "HasScratchKey")]
+    pub has_scratch_key: bool,
+    #[serde(
+        rename = "EditorLayers",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub editor_layers: Vec<EditorLayer>,
+    #[serde(rename = "Bookmarks", default, skip_serializing_if = "Vec::is_empty")]
+    pub bookmarks: Vec<Bookmark>,
+    #[serde(
+        rename = "CustomAudioSamples",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub custom_audio_samples: Vec<CustomAudioSample>,
+    #[serde(
+        rename = "SoundEffects",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub sound_effects: Vec<SoundEffect>,
+    #[serde(rename = "TimingPoints")]
+    pub timing_points: Vec<TimingPoint>,
     #[serde(rename = "SliderVelocities", default)]
     pub slider_velocities: Vec<SliderVelocity>,
+    #[serde(
+        rename = "ScrollSpeedFactors",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub scroll_speed_factors: Vec<SliderVelocity>,
     #[serde(rename = "HitObjects")]
     pub hit_objects: Vec<HitObject>,
+    #[serde(
+        rename = "TimingGroups",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub timing_groups: BTreeMap<String, TimingGroup>,
 }
 
 impl Default for QuaDocument {
@@ -215,6 +350,17 @@ impl Default for QuaDocument {
             initial_scroll_velocity: 0.0,
             slider_velocities: Vec::new(),
             hit_objects: Vec::new(),
+            scroll_speed_factors: Vec::new(),
+            timing_groups: BTreeMap::new(),
+            banner_file: None,
+            map_id: None,
+            map_set_id: None,
+            genre: None,
+            description: None,
+            editor_layers: Vec::new(),
+            bookmarks: Vec::new(),
+            custom_audio_samples: Vec::new(),
+            sound_effects: Vec::new(),
         }
     }
 }
@@ -240,6 +386,10 @@ impl QuaDocument {
 )]
 const fn is_zero(value: &f32) -> bool {
     *value == 0.0
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -280,10 +430,24 @@ fn validate_scalars(document: &QuaDocument) -> Result<(), String> {
             return Err("a timing point has a non-finite time/BPM or non-positive BPM".to_owned());
         }
     }
+    // Only BPM-independent documents may stop or reverse the scroll.
+    let signed = document.bpm_does_not_affect_scroll_velocity;
+    let groups = document.timing_groups.values().flat_map(|group| {
+        let TimingGroup::ScrollGroup(group) = group;
+        group
+            .scroll_velocities
+            .iter()
+            .chain(&group.scroll_speed_factors)
+    });
+    for value in groups.chain(&document.scroll_speed_factors) {
+        if !value.start_time.is_finite() || !value.multiplier.is_finite() {
+            return Err("a scroll group has a non-finite time or multiplier".to_owned());
+        }
+    }
     for slider in &document.slider_velocities {
         if !slider.start_time.is_finite()
             || !slider.multiplier.is_finite()
-            || slider.multiplier <= 0.0
+            || (slider.multiplier <= 0.0 && !signed)
         {
             return Err(
                 "a slider velocity has a non-finite time/multiplier or non-positive multiplier"

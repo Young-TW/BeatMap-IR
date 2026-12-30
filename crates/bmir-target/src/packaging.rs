@@ -518,6 +518,36 @@ pub fn media_output_plan(
     OutputPlan::new(target, files, assets)
 }
 
+/// Like [`media_output_plan`], but also packages the assets of retained
+/// optional features and any backend-specific `extra` assets.
+///
+/// # Errors
+///
+/// Returns [`EmitFailure`] when a basename is invalid or any output paths collide.
+pub fn feature_output_plan(
+    target: TargetId,
+    chart: &Chart,
+    features: &bmir_core::features::Features,
+    extra: Vec<(AssetRef, crate::Location)>,
+    files: Vec<OutputFile>,
+) -> Result<OutputPlan, EmitFailure> {
+    let media = [
+        (chart.media.audio.as_ref(), ".media.audio"),
+        (chart.media.background.as_ref(), ".media.background"),
+    ]
+    .into_iter()
+    .filter_map(|(asset, path)| Some((asset?.clone(), metadata_location(path, None))));
+    let features = features
+        .assets()
+        .into_iter()
+        .map(|(asset, path)| (asset.clone(), metadata_location(&path[1..], None)));
+    OutputPlan::new(
+        target,
+        files,
+        media.chain(features).chain(extra).collect::<Vec<_>>(),
+    )
+}
+
 /// Flattened filename used in the target document for a media role.
 ///
 /// # Errors

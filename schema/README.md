@@ -1,14 +1,15 @@
 # BMIR v1 JSON Schema
 
 `bmir-v1.schema.json` is a JSON Schema Draft 2020-12 description of the
-**BMIR v1.0 core JSON shape**. Its normative source is
+**BMIR v1.0 and v1.1 core JSON shape**. Its normative source is
 [`docs/bmir-v1.md`](../docs/bmir-v1.md). It is intended for external frontends,
 fixture checks, and CI; passing it is necessary but not sufficient for a valid
 BMIR chart.
 
 ## Structurally covered rules
 
-- `format` is exactly `"bmir"` and `version` is exactly `"1.0"`.
+- `format` is exactly `"bmir"` and `version` is `"1.0"` or `"1.1"`. The optional
+  `features` object and `mine_hold` objects are accepted only with `"1.1"`.
 - Required fields are checked and every named core object uses
   `additionalProperties: false`. This includes each alternative of `kind`, so a
   tap cannot acquire a hold's `end_us` (or any unknown core field).
@@ -27,7 +28,7 @@ BMIR chart.
   frontend reuse.
 - `key_count`, `lane`, and `meter` are JSON integers with their independent u32,
   u32, and nonzero-u16 ranges. `timing` has at least one item.
-- The object `kind` tag is a closed `tap` / `hold` / `mine` union.
+- The object `kind` tag is a closed `tap` / `hold` / `mine` / `mine_hold` union.
 - Metadata Cc control characters, empty/whitespace-containing tags, and
   duplicate tag values are rejected. Unicode text is not normalized.
 - Asset references reject empty or absolute paths, controls, backslashes, empty
@@ -42,6 +43,9 @@ The integer/rational regular expressions are deliberately explicit rather than
 dependent on a host CPU integer type. They use ordinary Draft 2020-12 regex
 features, without implementation-specific `$data`, lookbehind, or numeric
 extensions.
+
+Run `python3 schema/check.py` (needs the `jsonschema` package) to check every
+fixture against the schema; CI does the same.
 
 ## Rules that still require codec or core semantic validation
 
@@ -116,3 +120,11 @@ A useful local smoke test with a Draft 2020-12 validator is to accept every
 `fixtures/core/invalid/schema/`, and **accept** those under
 `fixtures/core/invalid/semantic/` at the schema layer. The semantic fixture
 README explains the subsequent required rejection.
+
+### Optional v1.1 features
+
+Semantic validation also checks references between members of `features`:
+objects, samples, editor layers, and scroll groups must exist; stage sizes must
+add up to `key_count`; intervals of one kind must not overlap; barline entries
+need a timing point at the same time; `tag_text` must contain exactly the words
+in `tags`; and `features.scroll` excludes the top-level `scroll`.

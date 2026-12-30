@@ -1,20 +1,26 @@
-use bmir_core::{Chart, Diagnostic, Location, ObjectId, OutputPath, TargetId, Time};
+use std::collections::BTreeSet;
+
+use bmir_core::features::{CountdownSpeed, Features, HitsoundFlag, SampleSet};
+use bmir_core::{Chart, Diagnostic, Location, ObjectId, OutputPath, Rational, TargetId, Time};
 use bmir_target::{
-    ControlTimePrecision, Emission, EmitFailure, EmitOptions, KeyCountPredicate, LoweredObjectKind,
-    LoweredTargetChart, LoweredTime, Lowering, LoweringReport, NumericPrecision,
-    ObjectKindCapability, OutputFile, ScrollCapability, Target, TargetBackend, TargetDescriptor,
-    TargetOptions, TargetScrollValueKind, default_chart_output, flattened_asset_name,
-    media_output_plan, metadata_location, quantize_for, sort_diagnostics, target_error,
-    target_error_at,
+    ControlTimePrecision, DifficultyTenths, Emission, EmitFailure, EmitOptions, ExactRange,
+    Feature, KeyCountPredicate, KeyCountRange, LoweredObjectKind, LoweredTargetChart, LoweredTime,
+    Lowering, LoweringReport, NumericPrecision, ObjectKindCapability, OutputFile, ScrollCapability,
+    Target, TargetBackend, TargetDescriptor, TargetOptions, TargetScrollValueKind,
+    default_chart_output, feature_output_plan, flattened_asset_name, lower_control_time_f64,
+    metadata_location, quantize_for, sort_diagnostics, target_error, target_error_at,
+    time_us_to_ms,
 };
 
+use crate::storyboard::{self, STORYBOARD_EXTENSION};
 use crate::{
-    OsuBackground, OsuDifficulty, OsuFile, OsuGeneral, OsuHitObject, OsuHitObjectKind, OsuMetadata,
-    OsuTimingPoint, encode_osu_file, lane_to_x,
+    OsuBackground, OsuDifficulty, OsuExtras, OsuFile, OsuGeneral, OsuHitObject, OsuHitObjectKind,
+    OsuHitSample, OsuMetadata, OsuSoundEvent, OsuTimingPoint, encode_osu_file, lane_to_x,
 };
 
 pub const OSU_TARGET_NAME: &str = "osu-mania-v14";
-pub const OSU_BACKEND_VERSION: &str = "1";
+pub const OSU_DUAL_TARGET_NAME: &str = "osu-mania-dual-v14";
+pub const OSU_BACKEND_VERSION: &str = "2";
 
 /// A validated target-local chart before final text encoding and bundle-level
 /// collision planning. Compatibility backends can reuse this artifact after
@@ -38,24 +44,80 @@ pub struct OsuBackend {
 
 impl Default for OsuBackend {
     fn default() -> Self {
-        let mut descriptor = TargetDescriptor::v1(
-            TargetId::from(OSU_TARGET_NAME),
-            TargetBackend::Osu,
-            "osu",
+        Self::with_descriptor(osu_descriptor(
+            OSU_TARGET_NAME,
             KeyCountPredicate::range(1, 10),
-            [ObjectKindCapability::Tap, ObjectKindCapability::Hold],
-            ScrollCapability::Native,
-            ControlTimePrecision::FiniteF64Milliseconds,
-            NumericPrecision::FiniteF64,
-        );
-        OSU_BACKEND_VERSION.clone_into(&mut descriptor.backend_version);
-        Self { descriptor }
+        ))
     }
+}
+
+/// Everything `.osu` can store for a mania chart, with the value ranges which
+/// osu!(lazer) applies without limiting them.
+fn osu_descriptor(name: &str, key_count: KeyCountPredicate) -> TargetDescriptor {
+    let mut descriptor = TargetDescriptor::v1(
+        TargetId::from(name),
+        TargetBackend::Osu,
+        "osu",
+        key_count,
+        [ObjectKindCapability::Tap, ObjectKindCapability::Hold],
+        ScrollCapability::Native,
+        ControlTimePrecision::FiniteF64Milliseconds,
+        NumericPrecision::FiniteF64,
+    );
+    OSU_BACKEND_VERSION.clone_into(&mut descriptor.backend_version);
+    let integer = Rational::from_i128;
+    descriptor.beat_length_range = Some(ExactRange {
+        min: integer(6),
+        max: integer(60_000),
+    });
+    descriptor.scroll_multiplier_range = Some(ExactRange {
+        min: Rational::new(1, 100).expect("nonzero denominator"),
+        max: integer(10),
+    });
+    descriptor.features = [
+        Feature::UnicodeMetadata,
+        Feature::OnlineIds,
+        Feature::Difficulty,
+        Feature::ScratchEdge,
+        Feature::Video,
+        Feature::Breaks,
+        Feature::Kiai,
+        Feature::OmitFirstBarline,
+        Feature::LeadIn,
+        Feature::Countdown,
+        Feature::EpilepsyWarning,
+        Feature::HitsoundFlags,
+        Feature::SoundBanks,
+        Feature::KeySound,
+        Feature::SoundEvents,
+        Feature::Bookmarks,
+    ]
+    .into();
+    descriptor
+        .known_extensions
+        .insert(STORYBOARD_EXTENSION.to_owned());
+    descriptor
 }
 
 impl OsuBackend {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Two equal stages with 6 to 10 keys each. `.osu` stores only the total
+    /// key count and osu!(lazer) splits every count above 10 in half.
+    pub fn dual_stage() -> Self {
+        let mut descriptor = osu_descriptor(
+            OSU_DUAL_TARGET_NAME,
+            KeyCountPredicate::EvenDualStages(KeyCountRange::new(12, 20)),
+        );
+        descriptor.features.insert(Feature::DualStages);
+        Self::with_descriptor(descriptor)
+    }
+
+    /// Use the `.osu` lowering for a compatible game with its own limits.
+    pub fn with_descriptor(descriptor: TargetDescriptor) -> Self {
+        Self { descriptor }
     }
 
     /// Run core validation, shared lowering, and target-local validation while
@@ -80,7 +142,7 @@ impl OsuBackend {
             output_path,
             mut diagnostics,
             report,
-            lowered: _,
+            lowered,
         } = lowered;
         let bytes = match encode_osu_file(&file) {
             Ok(bytes) => bytes,
@@ -93,9 +155,11 @@ impl OsuBackend {
                 return Err(emit_failure(diagnostics));
             }
         };
-        let plan = match media_output_plan(
+        let plan = match feature_output_plan(
             self.descriptor.id.clone(),
             chart,
+            &lowered.features,
+            storyboard::assets(chart, &self.descriptor),
             vec![OutputFile {
                 path: output_path,
                 bytes,
@@ -167,11 +231,12 @@ fn lower_chart(
     };
     diagnostics.append(&mut core_diagnostics);
 
-    let TargetOptions::Osu(osu_options) = options.target else {
+    let (TargetOptions::Osu(osu_options) | TargetOptions::OverKey(osu_options)) = options.target
+    else {
         diagnostics.push(target_error(
             backend.descriptor.id.clone(),
             "E_TARGET_OPTIONS",
-            format!("{OSU_TARGET_NAME} requires TargetOptions::Osu"),
+            format!("{} requires osu options", backend.descriptor.id),
         ));
         return Err(emit_failure(diagnostics));
     };
@@ -214,7 +279,7 @@ fn lower_chart(
     };
 
     let file = match build_file(
-        &backend.descriptor.id,
+        &backend.descriptor,
         chart,
         &lowered,
         osu_options,
@@ -244,13 +309,15 @@ fn emit_failure(mut diagnostics: Vec<Diagnostic>) -> EmitFailure {
 
 #[allow(clippy::too_many_lines, clippy::result_large_err)]
 fn build_file(
-    target: &TargetId,
+    descriptor: &TargetDescriptor,
     chart: &Chart,
     lowered: &LoweredTargetChart,
     options: bmir_target::OsuOptions,
     audio_filename: Option<String>,
     background_filename: Option<String>,
 ) -> Result<OsuFile, Diagnostic> {
+    let target = &descriptor.id;
+    let features = &lowered.features;
     let mut objects = Vec::with_capacity(lowered.objects.len());
     for object in &lowered.objects {
         let (start, kind, original_start) = match &object.kind {
@@ -270,7 +337,8 @@ fn build_file(
                 },
                 start.original_time,
             ),
-            LoweredObjectKind::Mine { event } => {
+            LoweredObjectKind::Mine { event }
+            | LoweredObjectKind::MineHold { start: event, .. } => {
                 return Err(target_error_at(
                     target.clone(),
                     "E_TARGET_OBJECT_KIND",
@@ -305,7 +373,10 @@ fn build_file(
                 x,
                 start_time_ms,
                 kind,
-            },
+                hitsound: 0,
+                sample: OsuHitSample::default(),
+            }
+            .with_sound(target, features, object.id)?,
         });
     }
     objects.sort_by(|left, right| {
@@ -324,6 +395,7 @@ fn build_file(
                 beat_length_ms: point.tempo.value.lowered.as_f64(),
                 meter: point.original.meter.get(),
                 uninherited: true,
+                effects: 0,
             },
         });
     }
@@ -344,6 +416,7 @@ fn build_file(
                     // Inherited meter does not alter SV; use the conventional value.
                     meter: 4,
                     uninherited: false,
+                    effects: 0,
                 },
             });
         }
@@ -355,6 +428,8 @@ fn build_file(
             .then_with(|| right.point.uninherited.cmp(&left.point.uninherited))
             .then_with(|| left.original_time.cmp(&right.original_time))
     });
+
+    apply_effects(descriptor, features, &mut timing)?;
 
     let preview_time_ms = match lowered.preview_time.as_ref() {
         Some(preview) => time_i32(
@@ -384,20 +459,236 @@ fn build_file(
             creator: metadata.creator.clone(),
             version: metadata.difficulty.clone(),
             source: metadata.source.clone(),
-            tags: metadata.tags.iter().cloned().collect::<Vec<_>>().join(" "),
+            tags: chart.tag_line(),
         },
         difficulty: OsuDifficulty {
             key_count: lowered.key_count.get(),
-            overall_difficulty_tenths: options.overall_difficulty.get(),
-            hp_drain_rate_tenths: options.hp_drain_rate.get(),
+            overall_difficulty_tenths: options
+                .overall_difficulty
+                .map(DifficultyTenths::get)
+                .or(features.difficulty.overall_tenths)
+                .unwrap_or(DifficultyTenths::DEFAULT.get()),
+            hp_drain_rate_tenths: options
+                .hp_drain_rate
+                .map(DifficultyTenths::get)
+                .or(features.difficulty.hp_tenths)
+                .unwrap_or(DifficultyTenths::DEFAULT.get()),
         },
         background: background_filename.map(|filename| OsuBackground { filename }),
         timing_points: timing.into_iter().map(|line| line.point).collect(),
         hit_objects: objects.into_iter().map(|object| object.object).collect(),
+        extras: build_extras(descriptor, chart, features)?,
     })
 }
 
-#[derive(Clone, Copy, Debug)]
+impl OsuHitObject {
+    #[allow(clippy::result_large_err)]
+    fn with_sound(
+        mut self,
+        target: &TargetId,
+        features: &Features,
+        id: ObjectId,
+    ) -> Result<Self, Diagnostic> {
+        let Some(sound) = features.sounds.objects.get(&id) else {
+            return Ok(self);
+        };
+        self.hitsound = sound
+            .flags
+            .iter()
+            .map(|flag| match flag {
+                HitsoundFlag::Normal => 1,
+                HitsoundFlag::Whistle => 2,
+                HitsoundFlag::Finish => 4,
+                HitsoundFlag::Clap => 8,
+            })
+            .sum();
+        let set = |set: Option<SampleSet>| match set {
+            None => 0,
+            Some(SampleSet::Normal) => 1,
+            Some(SampleSet::Soft) => 2,
+            Some(SampleSet::Drum) => 3,
+        };
+        if let Some(bank) = sound.bank {
+            self.sample = OsuHitSample {
+                normal_set: set(bank.normal),
+                addition_set: set(bank.addition),
+                index: bank.index,
+                volume: bank.volume.unwrap_or(0),
+                filename: String::new(),
+            };
+        }
+        if let Some(play) = sound.samples.first() {
+            self.sample.volume = play.volume;
+            self.sample.filename = sample_filename(target, features, play.sample)?;
+        }
+        Ok(self)
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn sample_filename(
+    target: &TargetId,
+    features: &Features,
+    sample: u32,
+) -> Result<String, Diagnostic> {
+    let path = format!(".features.sounds.samples[{sample}].asset");
+    let asset = &features.sounds.samples[sample as usize].asset;
+    flattened_media_name(target, Some(asset), &path).map(Option::unwrap_or_default)
+}
+
+/// Write kiai and barline flags. A kiai boundary without its own control point
+/// gets an inherited point which repeats the current scroll velocity.
+#[allow(clippy::result_large_err)]
+fn apply_effects(
+    descriptor: &TargetDescriptor,
+    features: &Features,
+    timing: &mut Vec<TimedLine>,
+) -> Result<(), Diagnostic> {
+    let kiai = &features.presentation.kiai;
+    for at in kiai
+        .iter()
+        .flat_map(|interval| [interval.start, interval.end])
+    {
+        if timing.iter().any(|line| line.original_time == at) {
+            continue;
+        }
+        let time_ms =
+            lower_control_time_f64(at, descriptor.control_time_range).map_err(|error| {
+                target_error_at(
+                    descriptor.id.clone(),
+                    "E_TARGET_TIME_RANGE",
+                    error.to_string(),
+                    metadata_location(".features.presentation.kiai", Some(at)),
+                    Vec::new(),
+                )
+            })?;
+        let index = timing.partition_point(|line| line.original_time < at);
+        let beat_length_ms = match index.checked_sub(1).map(|index| timing[index].point) {
+            Some(point) if !point.uninherited => point.beat_length_ms,
+            _ => -100.0,
+        };
+        timing.insert(
+            index,
+            TimedLine {
+                original_time: at,
+                point: OsuTimingPoint {
+                    time_ms,
+                    beat_length_ms,
+                    meter: 4,
+                    uninherited: false,
+                    effects: 0,
+                },
+            },
+        );
+    }
+    for line in timing {
+        let at = line.original_time;
+        if kiai
+            .iter()
+            .any(|interval| interval.start <= at && at < interval.end)
+        {
+            line.point.effects |= 1;
+        }
+        if line.point.uninherited && features.presentation.barlines.contains_key(&at) {
+            line.point.effects |= 8;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::result_large_err)]
+fn build_extras(
+    descriptor: &TargetDescriptor,
+    chart: &Chart,
+    features: &Features,
+) -> Result<OsuExtras, Diagnostic> {
+    let target = &descriptor.id;
+    let presentation = &features.presentation;
+    let time = |at: Time, path: &str| {
+        time_us_to_ms(at)
+            .ok()
+            .and_then(|value| i32::try_from(value).ok())
+            .ok_or_else(|| {
+                target_error_at(
+                    target.clone(),
+                    "E_TARGET_TIME_RANGE",
+                    format!("time {at} us does not fit a signed 32-bit millisecond field"),
+                    metadata_location(path, Some(at)),
+                    Vec::new(),
+                )
+            })
+    };
+    Ok(OsuExtras {
+        lead_in_ms: presentation
+            .lead_in_us
+            .map(|value| {
+                time(
+                    Time(i64::try_from(value).unwrap_or(i64::MAX)),
+                    ".features.presentation.lead_in_us",
+                )
+            })
+            .transpose()?,
+        countdown: presentation.countdown.map(|countdown| {
+            let speed = match countdown.speed {
+                CountdownSpeed::None => 0,
+                CountdownSpeed::Normal => 1,
+                CountdownSpeed::Half => 2,
+                CountdownSpeed::Double => 3,
+            };
+            (speed, countdown.offset_beats)
+        }),
+        special_style: features.layout.scratch_lane.is_some(),
+        epilepsy_warning: presentation.epilepsy_warning,
+        bookmarks_ms: features
+            .editor
+            .bookmarks
+            .iter()
+            .map(|bookmark| time(bookmark.at, ".features.editor.bookmarks"))
+            .collect::<Result<BTreeSet<_>, _>>()?
+            .into_iter()
+            .collect(),
+        beatmap_id: features.metadata.map_id,
+        beatmap_set_id: features.metadata.map_set_id,
+        video: presentation
+            .video
+            .as_ref()
+            .map(|video| {
+                let path = ".features.presentation.video";
+                let name = flattened_media_name(target, Some(&video.asset), path)?;
+                Ok::<_, Diagnostic>((time(video.start, path)?, name.unwrap_or_default()))
+            })
+            .transpose()?,
+        breaks_ms: presentation
+            .breaks
+            .iter()
+            .map(|interval| {
+                let path = ".features.presentation.breaks";
+                Ok::<_, Diagnostic>((time(interval.start, path)?, time(interval.end, path)?))
+            })
+            .collect::<Result<BTreeSet<_>, _>>()?
+            .into_iter()
+            .collect(),
+        storyboard: storyboard::lines(chart, descriptor)?,
+        sound_events: {
+            let mut events = features
+                .sounds
+                .events
+                .iter()
+                .map(|event| {
+                    Ok::<_, Diagnostic>(OsuSoundEvent {
+                        time_ms: time(event.at, ".features.sounds.events")?,
+                        filename: sample_filename(target, features, event.play.sample)?,
+                        volume: event.play.volume,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            events.sort_by_key(|event| event.time_ms);
+            events
+        },
+    })
+}
+
+#[derive(Clone, Debug)]
 struct SortedObject {
     id: u64,
     lane: u32,
@@ -458,7 +749,7 @@ fn flattened_media_name(
         .map_err(|error| {
             target_error_at(
                 target.clone(),
-                "E_TARGET_NUMERIC_RANGE",
+                "E_TARGET_OUTPUT_PATH",
                 format!("asset basename is not a legal output path: {error}"),
                 metadata_location(path, None),
                 Vec::new(),

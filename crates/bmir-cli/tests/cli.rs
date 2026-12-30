@@ -303,12 +303,21 @@ fn targets_json_is_complete_sorted_and_deterministic() {
     let document: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(document["schema_version"], "1.0");
     let targets = document["targets"].as_array().unwrap();
-    assert_eq!(targets.len(), 3);
+    assert_eq!(targets.len(), 5);
     let ids = targets
         .iter()
         .map(|target| target["id"].as_str().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(ids, ["osu-mania-v14", "overkey-osu-v1", "quaver-v1"]);
+    assert_eq!(
+        ids,
+        [
+            "osu-mania-dual-v14",
+            "osu-mania-v14",
+            "overkey-osu-v1",
+            "overkey-qua-v1",
+            "quaver-v1"
+        ]
+    );
     for target in targets {
         for field in [
             "name",
@@ -327,13 +336,17 @@ fn targets_json_is_complete_sorted_and_deterministic() {
             "scroll_multiplier_precision",
             "control_value_range",
             "allow_empty",
+            "features",
+            "known_extensions",
+            "beat_length_range_ms",
+            "scroll_multiplier_range",
         ] {
             assert!(target.get(field).is_some(), "missing {field}");
         }
     }
-    assert_eq!(targets[0]["key_count"]["type"], "range");
-    assert_eq!(targets[0]["key_count"]["min"], 1);
-    assert_eq!(targets[0]["key_count"]["max"], 10);
+    assert_eq!(targets[1]["key_count"]["type"], "range");
+    assert_eq!(targets[1]["key_count"]["min"], 1);
+    assert_eq!(targets[1]["key_count"]["max"], 10);
 }
 
 #[test]
@@ -707,7 +720,12 @@ fn existing_destination_and_case_equivalent_sibling_are_untouched() {
         b"",
     );
     assert_eq!(output.status.code(), Some(3));
-    assert!(!destination.exists());
+    // On a case-insensitive filesystem "busy" resolves to the sibling.
+    assert!(
+        fs::read_dir(temp.path())
+            .unwrap()
+            .all(|entry| entry.unwrap().file_name() != "busy")
+    );
     assert_eq!(fs::read(sibling.join("keep")).unwrap(), b"yes");
     assert_no_staging(temp.path());
 }

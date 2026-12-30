@@ -138,6 +138,9 @@ pub(crate) fn write_diagnostics_json(
     write_json_value(writer, &envelope).map_err(io::Error::other)
 }
 
+/// Per-object losses can list thousands of locations.
+const MAX_HUMAN_RELATED: usize = 10;
+
 pub(crate) fn write_diagnostics_human(
     mut writer: impl Write,
     diagnostics: &[Diagnostic],
@@ -154,8 +157,11 @@ pub(crate) fn write_diagnostics_human(
         if let Some(location) = &diagnostic.location {
             writeln!(writer, "  --> {}", location_name(location))?;
         }
-        for related in &diagnostic.related {
+        for related in diagnostic.related.iter().take(MAX_HUMAN_RELATED) {
             writeln!(writer, "  related: {}", location_name(related))?;
+        }
+        if let Some(hidden @ 1..) = diagnostic.related.len().checked_sub(MAX_HUMAN_RELATED) {
+            writeln!(writer, "  related: {hidden} more (listed by --json)")?;
         }
     }
     Ok(())

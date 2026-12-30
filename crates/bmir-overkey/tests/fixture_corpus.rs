@@ -285,6 +285,8 @@ fn assert_views(case: &FixtureCase, text: &str, origin: &str) {
             title: case.title.to_owned(),
             audio_filename: case.audio.to_owned(),
             key_count: case.key_count,
+            timing_points: full.timing_points.clone(),
+            scroll_points: Vec::new(),
             notes: case.notes.to_vec(),
         },
         "{context} full load"
