@@ -1,6 +1,6 @@
 # BMIR v1 target lowering 規格
 
-本文件描述設計基準日 **2026-12-19** 的三個後端。表中的「初版支援」是本專案第一個可測試 emitter 的承諾範圍，不是宣稱遊戲永遠不能支援更多功能；能力常數與測試需隨實際支援版本調整。
+本文件描述三個遊戲的五個 target；能力查證日為 **2026-12-31**。表中的「初版支援」是本專案第一個可測試 emitter 的承諾範圍，不是宣稱遊戲永遠不能支援更多功能；能力常數與測試需隨實際支援版本調整。
 
 ## 1. Target contract
 
@@ -17,24 +17,25 @@ Target capability 不只是 `bool supports_sv`。例如 OverKey 可以解析 `.o
 
 ## 2. 初版能力矩陣
 
-| 能力 | osu!mania `.osu` | Quaver `.qua` | OverKey compatibility |
+| 能力 | osu!mania `.osu` | Quaver `.qua` | OverKey `.osu`／`.qua` |
 |---|---|---|---|
-| 初版 key count | 1–10 single-stage | 1–10，不啟用 scratch | 4、7（現行實際可遊玩集合） |
-| 超過範圍的 IR | 預設錯誤；日後新增 dual profile | 預設錯誤；不自動加／拆 scratch | 預設錯誤 |
-| Tap / Hold | 原生 | 原生 | 原生，透過 `.osu` |
-| Mine | 無共通語義，預設錯誤 | `Type: Mine` | 預設錯誤 |
+| Target ID | `osu-mania-v14`、`osu-mania-dual-v14` | `quaver-v1` | `overkey-osu-v1`、`overkey-qua-v1` |
+| Key count | 單舞台 1–10；雙舞台 12–20 的偶數 | 1–10，另可加一個 scratch | 1–10，scratch 計入其中 |
+| Tap / Hold | 原生 | 原生 | 原生 |
+| Mine | 無，需要 `DropMines` | 原生，含有長度的 Mine | 無，需要 `DropMines` |
 | 判定時間 | 整數 ms | 整數 ms | 整數 ms |
-| BPM／meter | Uninherited TimingPoint | TimingPoint | 寫入 `.osu`，但依 OverKey profile 驗證支援程度 |
-| 明確全域正向 step ScrollMap | BPM-compensated inherited points | BPM-compensated denormalized SV | 目前核心沒有 SV，任何明確 ScrollMap 均拒絕 |
-| `scroll: null` | 原生預設 SV 1，速度可隨 BPM | 原生預設 denormalized 行為 | 原生固定捲動行為 |
-| 多 scroll group／SSF／stop／reverse | 不屬於 BMIR v1 | 不屬於 BMIR v1 | 不屬於 BMIR v1 |
-| Hitsound 全保真 | 非 v1 核心，先輸出預設 | 非 v1 核心，先輸出預設 | 非 v1 核心 |
+| BPM／meter | 每拍 6–60000 ms | meter 只有 3、4 | `.osu` 同 osu |
+| 全域正向 scroll | 有效倍率 0.01–10 | 原生 | `.osu` 為 0.01–10 |
+| 停止／反向、SSF、scroll group | 無，需要 `DropScroll` 或 `ClampScroll` | 原生 | 只有 `overkey-qua-v1` |
+| `scroll: null` | 速度隨 BPM 改變 | 速度隨 BPM 改變 | 速度隨 BPM 改變 |
+
+可選特性由 `TargetDescriptor.features` 宣告，`bmir targets --json` 會列出。Target 沒有宣告的特性一律寫入 loss report（見 7.4）。
 
 補充：
 
-- osu!(lazer) 目前還定義雙欄位舞台，但初版先保證 single-stage 1–10。dual-stage 需要明確的 stage 排列與 stable／lazer compatibility profile，不能只把 `CircleSize` 寫大就視為測試通過。
-- Quaver API 目前定義 `Keys1` 至 `Keys10`，另有 `HasScratchKey`。初版僅對應無 scratch 的 1–10，不將一般 lane 偷偷指定成 scratch。
-- OverKey 初版沒有獨立譜面副檔名，後端是 **輸出其實際支援子集的 `.osu` compatibility profile**，共用 osu encoder 的純格式元件但做更嚴格檢查。它不是假稱 OverKey 已能直接載入 `.bmir`。
+- osu!(lazer) 把超過 10 鍵的譜面平分成兩個舞台，`.osu` 只存總鍵數，所以雙舞台是獨立的 target，且只接受 12–20 的偶數鍵。
+- Quaver 的 scratch 是最後一條 lane，不計入 `GameMode` 的鍵數。只有 `features.layout.scratch_lane` 等於最後一條 lane 時才輸出 `HasScratchKey: true`；不會把一般 lane 偷偷指定成 scratch。
+- OverKey 沒有獨立的譜面格式。兩個 target 都直接使用對應遊戲的 encoder，只替換能力宣告，不另外維護 lowering。
 - Mine 在 Quaver 是有效物件，但在 osu／OverKey 譜面中刪掉它會改變遊玩內容，所以必須顯示 opt-in。
 - Empty Chart 是合法 IR，但初版三個 playable profile 都回報 `E_TARGET_EMPTY_CHART`。Quaver 官方 `Qua.Validate()` 本就拒絕無 HitObjects；其他 target 若日後需要空測試譜面，另以明確的 non-playable／test profile 開放，不影響核心格式。
 
@@ -93,10 +94,10 @@ t_ms = floor((t_us + 500) / 1000)
 |---|---|
 | Object head／tail | 整數毫秒 `0..=2_147_483_647`（signed 32-bit） |
 | 指定的 preview | 整數毫秒 `0..=2_147_483_647` |
-| Timing／scroll control time | 浮點毫秒數值必須 finite，且 `0 <= t <= 2_147_483_647` |
+| Timing／scroll control time | 浮點毫秒數值必須 finite，且 `-2_147_483_647 <= t <= 2_147_483_647` |
 
 - Quaver 的 HitObject／preview 與 OverKey parser 均實際使用 signed 32-bit integer；osu profile 採相同上限，避免同一 IR 在共用管線出現不一致的隱含截斷。
-- 在套用 loss policy 後，**凡保留下來的原始 `Time < 0`，包括 preview，都先回 `E_TARGET_TIME_RANGE`，不進入 playable profile emit。** 因此 `preview_time_us=-1`、`-500`、`-501` 都拒絕，即使 `-500` 若單獨套公式會得到 0；3.1 的負值表格只用於共用量化函式的單元測試與未來 profile，不是讓首批 emitter 接受負 preview 的漏洞。
+- 在套用 loss policy 後，**物件與 preview 凡保留下來的原始 `Time < 0`，都先回 `E_TARGET_TIME_RANGE`，不進入 playable profile emit。** Timing 與 scroll 控制點可以是負值：兩種格式都用它表示音訊開始前的小節線，真實譜面也很常見。 因此 `preview_time_us=-1`、`-500`、`-501` 都拒絕，即使 `-500` 若單獨套公式會得到 0；3.1 的負值表格只用於共用量化函式的單元測試與未來 profile，不是讓首批 emitter 接受負 preview 的漏洞。
 - 原始時間通過非負檢查後，再依欄位種類完成 3.1 或 3.2 lowering 並檢查表中上限；例如 `2_147_483_647_500 µs` 的 object 會量化成 `2_147_483_648 ms`，必須拒絕，不得 clamp。
 - `f32` 不能精確表示 2,147,483,647；control time 降到 `f32` 後必須再次檢查上限，不可只檢查原始有理數。太長歌曲或 float overflow 同樣拒絕。
 - 未指定 preview 不是數值 `-1` 的 IR 時間：osu／OverKey 輸出 sentinel `PreviewTime: -1`，Quaver 使用預設 `SongPreviewTime: 0`，不受非負規則額外豁免其他欄位。
@@ -189,7 +190,9 @@ SV(t) = m(t) * Lcur(t) / Lref
 osu inherited beatLength = -100 / SV
 ```
 
-必須使用有理數計算後再轉十進位，並驗證 finite、非零與遊戲可接受範圍。
+必須使用有理數計算後再轉十進位，並驗證 finite 與非零。
+
+osu!(lazer) 與 OverKey 會把有效倍率限制在 0.01–10、每拍長度限制在 6–60000 ms，而且不提示。因此超出範圍時回 `E_TARGET_NUMERIC_RANGE`；呼叫者可用 `ClampScroll` 明確接受限制倍率（包含把 0 與負值變成 0.01），每拍長度則沒有對應的許可。
 
 同一時間若需同時輸出兩種 point，**writer 固定先輸出 uninherited，再輸出 inherited**，且 inherited value 已依該同刻新生的 `Lcur` 計算。全局 `[TimingPoints]` 依 lowered time 遞增；同刻只有上述一組固定次序，不做不穩定排序。基準 osu decoder 會把 uninherited 建立的各類 control point 放到 pending list 前方，再讓後續 inherited 的非 timing state 覆寫同類狀態；官方 `overlapping-control-points.osu` regression fixture 也把這兩種文字順序視為等價。Golden test 必須明確解析同刻最終生效的 timing 與 SV，不能只比對行數。
 
@@ -240,7 +243,11 @@ SliderVelocities:
 
 例如同一 timing 下，`m=1`、`Lcur=500000 µs` 時：`Lref=500000` 輸出 `Q=1`，而 `Lref=250000` 輸出 `Q=2`，兩者 core 速度分別為 `1/500000` 與 `1/250000`，不再產生相同 `.qua`。反向把 `Lref` 與所有 `m` 同乘一正數時，Q 不變，符合 core 等價性。
 
-所有 Q 先依 core 3.2 的精確有理數規則計算，再各自降至 finite `f32 > 0`；不得從已量化的 note ms 反推。與 osu 一樣，初版不做 redundant-point elimination：聯集的每個不同原始時間都保留一個 Q，尤其 timing point 上為維持 reset 後語義所需的 Q 不可省略，scroll-only 重複倍率也直接保留。初版只輸出 default scroll group，不生成 `TimingGroups` 或 `ScrollSpeedFactors`。
+**例外：**ScrollMap 沒有任何 point，而譜面有多個 timing point 時（全曲等速），改用 `BPMDoesNotAffectScrollVelocity: true`，`InitialScrollVelocity` 為 `m * Lcommon / Lref`。此時速度可精確表示，不會在每個 timing point 留下 f32 捨入誤差。
+
+所有 Q 先依 core 3.2 的精確有理數規則計算，再各自降至 finite `f32 > 0`；不得從已量化的 note ms 反推。與 osu 一樣，初版不做 redundant-point elimination：聯集的每個不同原始時間都保留一個 Q，尤其 timing point 上為維持 reset 後語義所需的 Q 不可省略，scroll-only 重複倍率也直接保留。`ScrollMap` 只輸出 default scroll group。
+
+`features.scroll` 使用 normalized 模式（`BPMDoesNotAffectScrollVelocity: true`）。Quaver 以 common BPM 為 1 倍，所以每個倍率乘上 `Lcommon / Lref`；`Lcommon` 取自被選為 common BPM 的 timing point 的精確拍長。具名群組寫入 `TimingGroups`，`global` 寫入 `$Global`。Speed factor 不換算。
 
 ### 5.3 Runtime normalization guard
 
@@ -291,21 +298,14 @@ SliderVelocities:
 
 ## 6. OverKey lowering
 
-OverKey 基準版本為本地 `../OverKey` commit `fb73e7e8690d4943489be9c8c468c13a0c17e730`：
+基準版本是 `bmir_overkey::OVERKEY_REVISION`（目前 `5a1ada6`）。OverKey 變動很快，所以能力宣告不靠人工追蹤：`interop/run.sh overkey` 會編譯 OverKey 自己的程式碼，比對它接受的鍵數與實際讀到的音符、距離和音效。
 
-- `BeatmapHeader::isSupported` 僅接受 mania **4K 與 7K**。雖然低階 `.osu` parser 能映射 5K／6K 欄位，選歌流程會排除它們，GUI／TUI 與按鍵設定也只有 4K／7K profile；因此本專案不把 parser 的寬容行為誤認為可遊玩支援。
-- `.osu` parser 將 x 轉為 0-based column，可表示 tap／hold；Tap 在 `ManiaNote.endTime` 使用 `-1` sentinel，Hold 保存正整數 tail。
-- `.qua` parser 目前依 Mode 字串取 key 數，無法完整承擔本專案的 1–10 Quaver 對應與所有 YAML 語法，所以 OverKey 後端選擇 `.osu`，不直接輸出 `.qua`。
-- 目前遊玩模型 `ManiaNote { column, startTime, endTime }` 沒有 Mine 或 SV 狀態。
+- `overkey-osu-v1`：osu lowering，保留 OD、hitsound、音效庫與單一 keysound。
+- `overkey-qua-v1`：Quaver lowering，另外保留 scratch、停止／反向、SSF、scroll group 與多重 keysound。
+- 兩者都沒有 Mine；`.qua` 中的 Mine 會被 OverKey 略過，所以仍需要 `DropMines`。
+- OverKey 逐行讀取 `.qua`：`CustomAudioSamples` 必須排在 `HitObjects` 之前，`HitSound` 必須是名稱而不是數字。Quaver backend 固定採用這種寫法。
 
-因此 `overkey-osu-v1` 的 lowering 順序為：
-
-1. 要求 key count 屬於明確集合 `{4, 7}`，無 Mine。
-2. v1 只對 `scroll: null` 提供 lossless emit。**任何 `Some(ScrollMap)`，包括空 points、常數 1 或 reference 恰等於第一個 tempo，都回報 `E_TARGET_SCROLL`**；不由各實作猜測是否等價。Caller 明確允許 `DropScroll` 時才改按 `scroll: null` 輸出，產生 `W_DROP_SCROLL` 與完整 loss record。
-3. 以 osu emitter 產生 v14，但套用 OverKey metadata／time／control-point profile。
-4. 以測試專用、獨立的 Rust compatibility decoder 重放目前 `probeBeatmap`／`loadBeatmap`／`loadBeatmapInfo`.views，逐物件比對 key count、lane、start、end（Tap 的 `-1` sentinel）與主音訊路徑。正式 emitter 不依賴 C++、FFI 或 host filesystem；另行保存對指定 OverKey revision 執行實際 parser／遊戲的 smoke 結果，不把 Rust 模擬測試宣稱成已執行 C++。
-
-OverKey 目前主要依 note 的絕對毫秒遊玩；這不應被倒推成「所有 target 都不需要 timing」。本專案仍輸出合法 TimingPoints，讓同一份檔案可由相容工具編輯，並把 OverKey 對 scroll／控制的缺少支援明確列為 capability 限制。
+`crates/bmir-overkey/tests` 另有獨立的 Rust decoder，讓一般 `cargo test` 不需要 C++。
 
 ## 7. 輸出封裝、安全與錯誤
 
@@ -333,6 +333,17 @@ OverKey 目前主要依 note 的絕對毫秒遊玩；這不應被倒推成「所
 - 全部成功後才以 platform 的 **atomic, no-replace directory publish** 將 staging 一次 rename 成 DIR；若平台沒有可用的 no-replace directory primitive，CLI 必須拒絕承諾這個模式而非先建立 partial DIR。Rename 失敗或競爭者先建立 DIR 時，不得修改既有內容。
 - Publish 前失敗可 best-effort 刪除 staging，但不能產生任何最終 DIR；process crash 最多留下隱藏 staging，不會留下半份最終 bundle。此契約是整包 atomic visibility，不是宣稱多個獨立 rename 可以 rollback，也不額外保證未 fsync 情況下的斷電持久性。
 
+### 7.4 可選特性與 loss report
+
+Loss 分成兩種：
+
+- **需要許可**：`DropMines`、`DropScroll`、`ClampScroll`。它們改變遊玩內容，沒有許可就失敗。
+- **一律回報**：`DropSounds`、`DropUnicodeMetadata`、`DropMetadata`、`DropDifficulty`、`DropLayout`、`DropPresentation`、`DropEditor`、`DropExtensions`。輸出照常成功，但必定產生對應的 warning 與 LossRecord，逐一列出被丟棄的欄位或物件。
+
+和一般欄位相同的 Unicode 文字、`none` 倒數不算 loss，因為輸出後的行為沒有差別。Quantization report 只計算 v1.0 核心欄位，不含 `features`。
+
+`osu:storyboard` 是 osu backend 認得的 extension，形狀為 `{"lines": [...], "files": [...]}`：`lines` 是 `[Events]` 的原始行，`files` 是要一起複製的檔案。輸出 bundle 是扁平的，所以行內檔名會去掉目錄。
+
 ## 8. 能力依據與非目標
 
 設計調查使用以下主要依據（查閱日 2026-12-19）：
@@ -343,6 +354,8 @@ OverKey 目前主要依 note 的絕對毫秒遊玩；這不應被倒推成「所
   <https://github.com/ppy/osu/tree/37ff560c926c028de4ebc47930d70629a49f2841/osu.Game.Rulesets.Mania>
 - Quaver.API `da97eba4b4ab566a4234b6c81aa2d39613dc1d6d` 的 `GameMode`、`TimeSignature`、`ModeHelper`、`Qua`、`HitObjectInfo`、`TimingPointInfo`、`SliderVelocityInfo`：1–10、scratch flag、Mine、3／4 meter、integer hit-object time、float control time、normalized／denormalized SV 轉換與 validation。
   <https://github.com/Quaver/Quaver.API/tree/da97eba4b4ab566a4234b6c81aa2d39613dc1d6d/Quaver.API>
-- 本地 OverKey `fb73e7e8690d4943489be9c8c468c13a0c17e730` 的 `include/map.h`、`src/map.cpp`、`include/play.h`／`src/play.cpp`，以及 GUI／TUI 的 key-count profile 與選歌過濾。
+- OverKey `5a1ada6` 的 `map`、`scroll`、`hitsounds` 與 `play`。
+- Quaver client `develop` 的 `ScrollGroupControllerKeys`：speed factor 內插與 `$Global` 的合併方式。
+  <https://github.com/Quaver/Quaver>
 
 這些來源是 format contract，不代表三個遊戲判定、LN release grace、顯示或浮點捨入完全相同。驗收需同時有文字 golden files、target parser round-trip，以及至少一次實際遊戲載入測試；只靠「自己的 writer 能讓自己的 reader 讀回」不足以宣稱相容。

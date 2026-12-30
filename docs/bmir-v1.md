@@ -1,6 +1,6 @@
 # BMIR v1 核心規格
 
-狀態：Design proposal v1.0
+狀態：v1.0 與 v1.1。第 1–8 節是 v1.0，仍完整有效；第 9 節是 v1.1 新增的可選內容。
 
 本文件中的 **MUST / SHOULD / MAY** 分別表示必要、建議與可選規則。
 
@@ -20,10 +20,11 @@ v1 不包含：
 
 - 高階 DSL 的語法、巨集、pattern generator 或隨機數生成器。
 - 判定窗、HP、combo、pp、準確率等任一遊戲的計分算法。
-- storyboard、皮膚、播放器設置、key binding、難度計算。
+- 皮膚、播放器設置、key binding、難度計算。
 - 自動把不支援的 key 數改成可遊玩 key 數的「智慧」映射。
 - 對 `.osu`／`.qua` 未知欄位的無條件保證無損往返。
-- 多條 scroll track、SSF 插值、停止／反向捲動、跨 lane 物件、flick／roll 等非三個首批 target 共通的機制。
+- 跨 lane 物件、flick／roll 等三個 target 都沒有的機制。
+- 多條 scroll track、SSF 插值、停止／反向捲動不屬於 v1.0，由 v1.1 的 `features.scroll` 提供（見第 9 節）。
 
 上述項目可以之後由新的 core version 或有命名空間的 extension 加入，不能先以 `f64`、任意 JSON 或 target 私有欄位偷渡成不穩定的核心語義。
 
@@ -51,7 +52,7 @@ Musical frontend（beat / measure / tempo segment）
 - 副檔名：`.bmir`。
 - 內容：單一 UTF-8 JSON object；canonical writer 不輸出 BOM，以 LF 結尾。
 - 必含的格式識別：`"format": "bmir"`。
-- 必含版號：`"version": "1.0"`，為 `major.minor`，不是 crate 版本。
+- 必含版號：`"version": "1.0"` 或 `"1.1"`，為 `major.minor`，不是 crate 版本。
 - 讀取器 MUST 同時檢查內容識別與版號，不得只信任副檔名。
 - major 不同，或 minor 高於讀取器支援版本時 MUST 回報 `UnsupportedVersion`。
 - 同一 minor 內只能新增不破壞舊語義的可選 extension。改變時間、排序、物件語義或必要欄位 MUST 提升 major。
@@ -249,7 +250,7 @@ quantize、刪減 key 數、降低 LN 為 Tap、去除 SV 等不是「格式化�
 
 Diagnostic 至少包含 `severity`、穩定的機讀 `code`、`message`、區分 core／codec／target／pass／CLI 的 `source`，以及可選 primary location 與 related locations。Location 可含 `object_id`、`lane`、`time_us`、JSON path 或 output path；collection 與 related locations 的 deterministic 總排序、deduplication 依 `target-lowering.md` 7.2。
 
-預設為 **lossless lowering policy**：只要輸出必須丟棄核心物件或改變核心語義，整個 emit 就失敗且不產生部分檔案。BMIR v1 emitter 只有兩個具名 loss category：`DropMines` 與 `DropScroll`，且只在該 target 原本不支援對應核心語義時生效；允許後仍須產生 warning，並在 lowering report 列出完整 ObjectId 或 scroll locations。
+預設為 **lossless lowering policy**：只要輸出必須丟棄核心物件或改變核心語義，整個 emit 就失敗且不產生部分檔案。需要呼叫者許可的 loss category 只有 `DropMines`、`DropScroll` 與 `ClampScroll`，且只在該 target 原本不支援對應核心語義時生效；允許後仍須產生 warning，並在 lowering report 列出完整 ObjectId 或 scroll locations。
 
 **v1 沒有 `CollapseShortHold` 或其他 Hold→Tap emitter loss。** 量化後 `end_ms == start_ms` 一律是 target error，不存在可把此錯誤覆寫成降級的 policy。前端若確實要改變 Hold 種類，必須在未來另設有獨立語義規格的 Chart 轉換，而非假借格式化完成。
 
@@ -339,3 +340,50 @@ Diagnostic 至少包含 `severity`、穩定的機讀 `code`、`message`、區分
 ```
 
 若輸出至不支援 Mine 的 osu!mania 或 OverKey，預設必須失敗，而不是直接省略第三個物件。若移除第三個物件，則前述核心規則允許同時輸出至三個首批 target；其毫秒與 lane lowering 見 `target-lowering.md`。
+
+
+## 9. v1.1：可選的 `features`
+
+v1.1 只新增一個可選的頂層物件 `features` 與一種物件 `mine_hold`。沒有用到這些內容的譜面維持 `"version": "1.0"`，bytes 與語義都不變；`"1.0"` 文件若含這些內容則是錯誤。
+
+逐物件的資料一律放在以 ObjectId 為 key 的表中，所以物件本身的形狀不變。所有成員都可省略，省略等於預設值；未知成員仍是錯誤。引用不存在的物件、取樣、圖層或群組時回報 `E_BMIR_FEATURE`。
+
+### 9.1 `mine_hold`
+
+```json
+{ "type": "mine_hold", "start_us": "2500000", "end_us": "3500000" }
+```
+
+在 `start_us` 到 `end_us` 之間持續有效的 Mine，`end_us > start_us`。和 Mine 一樣不佔用 press interval。
+
+### 9.2 成員
+
+| 成員 | 內容 |
+|---|---|
+| `metadata` | `genre`、`description`（唯一允許 LF 的文字）、`map_id`、`map_set_id`、`tag_text` |
+| `difficulty` | `overall_tenths`、`hp_tenths`，0–100，代表 0.0–10.0 |
+| `layout` | `stages`：由左至右各舞台的鍵數，總和必須等於 `key_count`；`scratch_lane` |
+| `presentation` | `banner`、`video`、`breaks`、`kiai`、`barlines`、`lead_in_us`、`countdown`、`epilepsy_warning` |
+| `sounds` | `samples`、`bank_files`、`objects`、`events` |
+| `scroll` | 有號、分組或漸變的捲動 |
+| `editor` | `bookmarks`、`layers`、`object_layers` |
+
+- `tag_text` 是作者原本寫的標籤文字，用來保留順序與片語；它的單字集合必須等於 `metadata.tags`。
+- 時間區間都是 `[start_us, end_us)`，同類區間不可重疊。
+- `barlines` 的每一項必須對應一個既有的 timing point：`omit_first` 只省略該段第一條小節線，`hide_all` 隱藏整段。
+- `sounds.samples` 是取樣清單，其他地方以 0-based 索引引用。`bank_files` 是依固定檔名尋找的音效庫檔案（例如 `soft-hitclap2.wav`），輸出時不能改名。
+- `sounds.objects` 的 `bank` 必須是已解析的結果，不得假設後端會再套用 timing point 的預設值。
+
+### 9.3 `features.scroll`
+
+和頂層 `scroll` 互斥。每條 track 含 `initial_multiplier`、`points`（分段常數，可為 0 或負值）與 `speed_factors`。相對速度仍是 `V(t) = m(t) / Lref`，同樣不受 BPM 影響。
+
+- 物件到判定線的距離是「物件位置減目前位置」再乘上目前的 speed factor。Speed factor 在相鄰兩點之間線性內插，最後一點之後維持不變。
+- `default` 套用到沒有列在 `object_groups` 的物件；`groups` 是具名群組，名稱不可以 `$` 開頭。
+- `global` 的點會**併入**每一條 track 的時間軸，不是相乘。它的 `initial_multiplier` 沒有作用，必須是 1。
+
+內容其實能用 v1.0 `ScrollMap` 表示時（沒有群組、沒有 speed factor、倍率全為正），後端必須和 `ScrollMap` 同樣處理。
+
+### 9.4 轉換 passes
+
+Mirror 同時翻轉 `stages` 與 `scratch_lane`；lane remap 改變鍵數時清除 `stages`；刪除物件時移除它在各表中的資料；時間平移套用到所有時間欄位。

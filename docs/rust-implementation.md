@@ -1,6 +1,8 @@
 # BMIR Rust 實作設計
 
-狀態：v1 Rust workspace、核心 codec／passes、共用 lowering、三個 targets 與 CLI **已實作**；本文件保留為架構、API 與驗收契約。
+狀態：v1 Rust workspace、核心 codec／passes、共用 lowering、三個 targets 與 CLI **已實作**；本文件保留為 v1.0 的架構、API 與驗收契約。
+
+後續新增的內容以各自的文件與原始碼為準：v1.1 `features` 見 `bmir-v1.md` 第 9 節，能力宣告與 loss 分類見 `target-lowering.md` 第 2 與 7.4 節，匯入見 `crates/bmir-import`，DSL 見 `dsl.md`，外部驗證見 `compatibility-verification.md`。`bmir-overkey` 已改為 osu／Quaver encoder 加上能力宣告，不再有自己的 lowering；`OsuOptions` 的難度改為 `Option`，省略時使用譜面的值。
 
 實作遵守 `bmir-v1.md` 與 `target-lowering.md`。下列 struct／函式片段描述 public contract 與資料形狀；實際 source 可能增加 validated newtype、helper 或診斷細節，不得以簡化片段取代完整核心語義。
 

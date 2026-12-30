@@ -1,10 +1,40 @@
 # 外部相容性驗證紀錄
 
-本頁記錄 **2026-12-19** 在開發環境執行的外部 smoke verification。這些檢查與 `cargo test --workspace --all-features` 分開；不是 CI 的必要服務，也不能取代 target parser／runtime 的後續版本驗證。
+## 2026-12-31：可重複執行的 interop
+
+`interop/run.sh` 編譯各遊戲自己的程式碼，印出它從 BMIR 輸出讀到的內容，再和 `interop/expected` 比對。CI 也會執行。
+
+| 遊戲 | 使用的程式碼 | 檢查內容 |
+| --- | --- | --- |
+| OverKey `5a1ada6` | `map`、`scroll`、`hitsounds`、`play` | 音符、到判定線的距離、實際播放的音效檔、支援的鍵數、完美自動遊玩 |
+| Quaver.API `da97eba` | `Qua.Parse`、`WithNormalizedSVs` | 全部欄位，含取樣、圖層、書籤、scroll group |
+| osu!(lazer) `2026.1204.0` | NuGet `ppy.osu.Game.Rulesets.Mania` | 舞台、音符、控制點、kiai、音效、設定 |
+
+### 真實譜面
+
+以本機的 918 個檔案測試，其中 204 張不是 mania。其餘 714 張（712 張 `.osu`、2 張 `.qua`）全部匯入與輸出成功，沒有任何 loss，再次匯入後的內容也相同。遊戲讀到的內容在經過 BMIR 前後的比較結果：
+
+- osu!(lazer)：712 張全部相同。
+- Quaver.API：2 張全部相同。樣本很少，且都沒有使用 SV，所以 Quaver 的 SV 只由 fixtures 涵蓋。
+- OverKey：694 張相同，18 張不同，原因見下。
+
+比較時忽略下列不影響遊玩的差異：第一個 timing point 整小節前移、空的 Unicode 標題、檔名大小寫與音訊副檔名、0.02 以內的顯示捨入。
+
+### 已知差異
+
+- **OverKey 在第一個 timing point 之前忽略同一時刻的 SV**，osu!(lazer) 則會套用。BMIR 採用 lazer 的行為，所以那 18 張譜面開頭幾個音符在 OverKey 中的速度會不同。
+- **長押的取樣音量**：osu!(lazer) 取長押結束時的設定，OverKey 取開始時的設定。BMIR 保存開始時的設定。
+- 低於 1% 的取樣音量存成 1%；遊戲實際播放時都會提高到 5%。
+
+以下是較早的一次性紀錄。
+
+## 2026-12-19
+
+本節記錄 **2026-12-19** 在開發環境執行的外部 smoke verification。這些檢查與 `cargo test --workspace --all-features` 分開；不是 CI 的必要服務，也不能取代 target parser／runtime 的後續版本驗證。
 
 正式 library、CLI 與自動化 compatibility decoder 全部是 Rust。本頁使用的 C++／C# adapters 只存在於臨時 `/tmp/opencode` 目錄，不是專案依賴，也沒有加入 FFI。
 
-## OverKey：實際 C++ parser
+### OverKey：實際 C++ parser
 
 ### 版本與範圍
 
@@ -27,7 +57,7 @@
 
 這證明指定 revision 的**實際 parser** 接受輸出且還原預期語義。它不是宣稱已在 OverKey 圖形遊戲中實際遊玩；GUI／gameplay load 仍是獨立人工驗收項目。
 
-## Quaver：官方 Quaver.API public adapter
+### Quaver：官方 Quaver.API public adapter
 
 ### 版本與範圍
 
@@ -63,7 +93,7 @@
 
 Pinned upstream restore 顯示其舊第三方套件的安全性／相容性 warnings；這些套件只存在於臨時官方 adapter，**沒有進入 BMIR Rust dependency graph**。
 
-## Rust CLI 與人工 goldens
+### Rust CLI 與人工 goldens
 
 實際 `bmir` binary 也完成了以下流程：
 
@@ -73,10 +103,10 @@ Pinned upstream restore 顯示其舊第三方套件的安全性／相容性 warn
 - 未指定 `DropMines` 的 osu compile 回 exit 1，沒有建立 destination。
 - 所需 asset copy plans 均有實際檔案發布；CLI smoke 使用的媒體只是格式無關的測試 bytes，不代表已在遊戲解碼播放。
 
-## JSON Schema corpus
+### JSON Schema corpus
 
 以獨立 Draft 2020-12 validator 重跑 `schema/bmir-v1.schema.json`：8 個 core-valid 與 9 個 semantic-only fixtures 全數通過 schema，21 個 schema-invalid fixtures 全數被拒絕。Semantic-only 文件之後仍必須由 Rust core validation 拒絕，不能把通過 JSON Schema 當成合法譜面。
 
 ## 保留的人工驗收界線
 
-本次已執行原始 parser／官方 API interop，但未宣稱完成 osu!、Quaver 或 OverKey 的圖形客戶端實際遊玩。後續 game-load smoke 應記錄遊戲版本、backend profile、輸入 SHA-256、assets 與實際遊玩結果，不能倒填成這次 Cargo／parser tests 的結果。
+以上都是執行遊戲的 parser 與遊玩邏輯，沒有啟動圖形客戶端。osu!、Quaver 或 OverKey 的實際遊玩仍需人工驗收，並應記錄遊戲版本、target、輸入 SHA-256 與結果。
