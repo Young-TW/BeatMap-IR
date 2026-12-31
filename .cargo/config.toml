@@ -1,0 +1,3 @@
+[env]
+# Build bmir-python as an extension module, which must not link libpython.
+PYO3_BUILD_EXTENSION_MODULE = "1"

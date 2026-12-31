@@ -4,3 +4,10 @@
 /interop/*/obj/
 /interop/*/bin/
 __pycache__/
+.venv/
+/python/bmir/*.so
+/python/dist/
+.hypothesis/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
