@@ -33,14 +33,14 @@ struct PreparedAsset {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub(crate) struct PublishedFile {
+pub struct PublishedFile {
     pub path: String,
     pub bytes: u64,
     pub sha256: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub(crate) struct Publication {
+pub struct Publication {
     pub files: Vec<PublishedFile>,
     pub assets: Vec<PublishedFile>,
 }
@@ -53,7 +53,7 @@ impl Publication {
 
 /// How a verified staging directory becomes the final output.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OutputKind {
+pub enum OutputKind {
     Directory,
     /// One zip file, as used by `.osz` and `.qp`.
     Archive,
@@ -62,7 +62,11 @@ pub(crate) enum OutputKind {
 /// Resolve, preflight, stage, verify, and no-replace publish entire emissions.
 /// Each emission has its own asset root. No final destination is created before
 /// the last operation in this function.
-pub(crate) fn publish_emissions(
+///
+/// # Errors
+///
+/// Returns why nothing was published.
+pub fn publish_emissions(
     emissions: &[(PathBuf, Emission)],
     destination: &Path,
     kind: OutputKind,
@@ -95,8 +99,12 @@ pub(crate) fn publish_emissions(
     publish_prepared(destination, files, prepared_assets, kind)
 }
 
-/// Publish an already filled staging directory created by [`staging_beside`].
-pub(crate) fn publish_directory(
+/// Let `fill` write a staging directory, then publish it at `destination`.
+///
+/// # Errors
+///
+/// Returns the errors of `fill` or why nothing was published.
+pub fn publish_directory(
     destination: &Path,
     fill: impl FnOnce(&Path) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<(), Vec<Diagnostic>> {

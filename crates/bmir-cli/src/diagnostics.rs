@@ -1,91 +1,10 @@
 use std::io::{self, Write};
 
-use bmir_core::{Diagnostic, DiagnosticSource, Location, Severity, sort_diagnostics};
+use bmir_bundle::{JsonDiagnostic, SCHEMA_VERSION};
+use bmir_core::{Diagnostic, DiagnosticSource, Location, Severity};
 use serde::Serialize;
 
 pub(crate) const DIAGNOSTIC_SCHEMA: &str = "bmir-cli-diagnostics";
-pub(crate) const SCHEMA_VERSION: &str = "1.0";
-
-#[derive(Debug, Serialize)]
-pub(crate) struct JsonSource<'a> {
-    pub kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<&'a str>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct JsonLocation {
-    pub object_id: Option<String>,
-    pub time_us: Option<String>,
-    pub lane: Option<u32>,
-    pub json_path: Option<String>,
-    pub output_path: Option<String>,
-}
-
-impl From<&Location> for JsonLocation {
-    fn from(location: &Location) -> Self {
-        Self {
-            object_id: location.object_id.map(|value| value.get().to_string()),
-            time_us: location.time.map(|value| value.get().to_string()),
-            lane: location.lane.map(bmir_core::Lane::get),
-            json_path: location.json_path.clone(),
-            output_path: location
-                .output_path
-                .as_ref()
-                .map(|value| value.as_str().to_owned()),
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct JsonDiagnostic<'a> {
-    pub severity: &'static str,
-    pub source: JsonSource<'a>,
-    pub code: &'a str,
-    pub message: &'a str,
-    pub location: Option<JsonLocation>,
-    pub related: Vec<JsonLocation>,
-}
-
-impl<'a> From<&'a Diagnostic> for JsonDiagnostic<'a> {
-    fn from(diagnostic: &'a Diagnostic) -> Self {
-        let severity = match diagnostic.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-            Severity::Info => "info",
-        };
-        let source = match &diagnostic.source {
-            DiagnosticSource::Core => JsonSource {
-                kind: "core",
-                id: None,
-            },
-            DiagnosticSource::Codec => JsonSource {
-                kind: "codec",
-                id: None,
-            },
-            DiagnosticSource::Target(id) => JsonSource {
-                kind: "target",
-                id: Some(id.as_str()),
-            },
-            DiagnosticSource::Pass(id) => JsonSource {
-                kind: "pass",
-                id: Some(id.as_str()),
-            },
-            DiagnosticSource::Cli => JsonSource {
-                kind: "cli",
-                id: None,
-            },
-        };
-        Self {
-            severity,
-            source,
-            code: diagnostic.code.as_str(),
-            message: &diagnostic.message,
-            location: diagnostic.location.as_ref().map(JsonLocation::from),
-            related: diagnostic.related.iter().map(JsonLocation::from).collect(),
-        }
-    }
-}
 
 #[derive(Debug, Serialize)]
 struct DiagnosticEnvelope<'a> {
@@ -94,21 +13,6 @@ struct DiagnosticEnvelope<'a> {
     command: String,
     ok: bool,
     diagnostics: Vec<JsonDiagnostic<'a>>,
-}
-
-pub(crate) fn cli_error(code: &'static str, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::error(DiagnosticSource::Cli, code, message)
-}
-
-pub(crate) fn canonical(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    sort_diagnostics(&mut diagnostics);
-    diagnostics
-}
-
-pub(crate) fn has_errors(diagnostics: &[Diagnostic]) -> bool {
-    diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.severity == Severity::Error)
 }
 
 pub(crate) fn write_json_value(

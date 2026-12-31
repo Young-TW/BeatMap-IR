@@ -51,7 +51,7 @@ impl From<NumericRange> for JsonNumericRange {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct JsonTargetDescriptor {
+pub struct JsonTargetDescriptor {
     id: String,
     name: String,
     backend_version: String,
@@ -165,7 +165,7 @@ const fn numeric_precision(precision: NumericPrecision) -> &'static str {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct TargetsJson {
+pub struct TargetsJson {
     schema: &'static str,
     schema_version: &'static str,
     pub targets: Vec<JsonTargetDescriptor>,

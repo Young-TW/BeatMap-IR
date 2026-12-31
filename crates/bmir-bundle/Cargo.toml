@@ -1,0 +1,27 @@
+[package]
+name = "bmir-bundle"
+version = "0.1.0"
+description = "Compile BMIR charts for several games and publish verified bundles"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bmir-core.workspace = true
+bmir-target.workspace = true
+bmir-osu.workspace = true
+bmir-quaver.workspace = true
+bmir-overkey.workspace = true
+# Selects the pure Rust deflate implementation for zip.
+flate2 = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rustix = { version = "1.1", default-features = false, features = ["std", "fs"] }
+tempfile.workspace = true
+unicode-normalization = "0.1"
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+
+[lints]
+workspace = true

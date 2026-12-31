@@ -131,15 +131,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "bmir-cli"
+name = "bmir-bundle"
 version = "0.1.0"
 dependencies = [
- "bmir",
  "bmir-core",
- "bmir-dsl",
- "bmir-import",
+ "bmir-osu",
+ "bmir-overkey",
+ "bmir-quaver",
  "bmir-target",
- "clap",
  "flate2",
  "rustix",
  "serde",
@@ -147,6 +146,24 @@ dependencies = [
  "sha2",
  "tempfile",
  "unicode-normalization",
+ "zip",
+]
+
+[[package]]
+name = "bmir-cli"
+version = "0.1.0"
+dependencies = [
+ "bmir-bundle",
+ "bmir-core",
+ "bmir-dsl",
+ "bmir-import",
+ "bmir-target",
+ "clap",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
  "zip",
 ]
 

@@ -2,13 +2,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use bmir_bundle::{cli_error, publish_directory};
 use bmir_core::{Chart, Diagnostic, to_vec_pretty};
 use clap::Args;
 
 use crate::app::{EXIT_CHART_FAILURE, EXIT_CLI_FAILURE, EXIT_USAGE, Failed, Written};
-use crate::diagnostics::cli_error;
 use crate::input::{Format, convert, load_chart};
-use crate::publish::publish_directory;
 
 /// Limit for all extracted files together, against decompression bombs.
 const MAX_EXTRACTED_BYTES: u64 = 4 << 30;

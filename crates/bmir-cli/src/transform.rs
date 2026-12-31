@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use bmir_bundle::cli_error;
 use bmir_core::{
     Chart, ChartPass, DropMines, KeyCount, Lane, Mirror, PassExtensionPolicy, PassOptions,
     RemapLanes, ShiftTime,
@@ -7,7 +8,6 @@ use bmir_core::{
 use clap::Args;
 
 use crate::app::{EXIT_CHART_FAILURE, EXIT_USAGE, Failed, Written};
-use crate::diagnostics::cli_error;
 use crate::import::write_chart;
 use crate::input::load_chart;
 

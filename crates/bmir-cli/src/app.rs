@@ -3,24 +3,23 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use bmir_bundle::{
+    BuiltinTarget, ChartNames, JsonDiagnostic, JsonLoweringReport, OutputKind, Publication,
+    SCHEMA_VERSION, TargetsJson, canonical, cli_error, has_errors, publish_emissions,
+};
 use bmir_core::{Diagnostic, validate};
 use bmir_target::{
     DifficultyTenths, Emission, EmitOptions, LossCategory, LossPolicy, LoweringReport, OsuOptions,
 };
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, ColorChoice, Parser, Subcommand};
 use serde::Serialize;
 
-use crate::backend::TargetChoice;
-use crate::diagnostics::{
-    JsonDiagnostic, JsonLocation, SCHEMA_VERSION, canonical, cli_error, has_errors,
-    write_diagnostics_human, write_diagnostics_json, write_json_value,
-};
+use crate::diagnostics::{write_diagnostics_human, write_diagnostics_json, write_json_value};
 use crate::import::ImportArguments;
 use crate::input::{LoadFailure, load_chart};
 use crate::inspect::{InspectJson, write_human as write_inspect_human};
 use crate::parse_difficulty;
-use crate::publish::{OutputKind, Publication, publish_emissions};
-use crate::target_json::TargetsJson;
 use crate::transform::TransformArguments;
 
 pub const EXIT_SUCCESS: u8 = 0;
@@ -75,8 +74,8 @@ enum Command {
         #[arg(required = true)]
         input: Vec<PathBuf>,
         /// Backend/target compatibility profile.
-        #[arg(long, value_enum)]
-        target: TargetChoice,
+        #[arg(long, value_parser = target_parser())]
+        target: BuiltinTarget,
         /// New directory to create. It must not exist; there is intentionally no --force.
         #[arg(short = 'o', long = "output", value_name = "PATH")]
         output: PathBuf,
@@ -116,6 +115,11 @@ enum Command {
     Import(ImportArguments),
     /// Apply explicit chart transforms and write a new .bmir file.
     Transform(TransformArguments),
+}
+
+fn target_parser() -> impl TypedValueParser<Value = BuiltinTarget> {
+    PossibleValuesParser::new(BuiltinTarget::ALL.map(BuiltinTarget::as_str))
+        .map(|id| BuiltinTarget::from_id(&id).expect("clap accepts only listed targets"))
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, clap::ValueEnum)]
@@ -310,9 +314,9 @@ fn inspect_command(input: &Path, json: bool, stdin: &mut dyn Read) -> Reply {
 }
 
 fn targets_command(json: bool) -> Reply {
-    let mut descriptors = TargetChoice::ALL
+    let mut descriptors = BuiltinTarget::ALL
         .into_iter()
-        .map(TargetChoice::descriptor)
+        .map(BuiltinTarget::descriptor)
         .collect::<Vec<_>>();
     descriptors.sort_by(|left, right| {
         left.id
@@ -339,7 +343,7 @@ fn targets_command(json: bool) -> Reply {
 
 struct CompileArguments {
     input: Vec<PathBuf>,
-    target: TargetChoice,
+    target: BuiltinTarget,
     output: PathBuf,
     archive: bool,
     repair: bool,
@@ -462,13 +466,13 @@ struct CompiledOne {
     diagnostics: Vec<Diagnostic>,
 }
 
-/// Lower one input. `chart_names` holds the lowercase names already in use.
+/// Lower one input.
 fn compile_one(
     path: &Path,
-    target: TargetChoice,
+    target: BuiltinTarget,
     options: &EmitOptions,
     repair: bool,
-    chart_names: &mut BTreeSet<String>,
+    chart_names: &mut ChartNames,
 ) -> Result<CompiledOne, Failed> {
     let failed = |diagnostics| Failed {
         code: EXIT_CHART_FAILURE,
@@ -480,31 +484,13 @@ fn compile_one(
     if has_errors(&diagnostics) {
         return Err(failed(diagnostics));
     }
-    let mut emission = match target.emit(&loaded.chart, options) {
+    let emission = match chart_names.emit(target, &loaded.chart, options) {
         Ok(emission) => emission,
         Err(failure) => {
             diagnostics.extend(failure.diagnostics);
             return Err(failed(diagnostics));
         }
     };
-    // Names such as "Hyper" and "Hyper+" become equal in safe filenames.
-    let name = emission.files[0].path.as_str().to_owned();
-    if !chart_names.insert(name.to_lowercase()) {
-        let (stem, extension) = name.rsplit_once('.').unwrap_or((&name, ""));
-        let stem: String = stem.chars().take(110).collect();
-        let mut number = 2;
-        while !chart_names.insert(format!("{stem}-{number}.{extension}").to_lowercase()) {
-            number += 1;
-        }
-        let options = EmitOptions {
-            chart_stem: Some(format!("{stem}-{number}")),
-            ..options.clone()
-        };
-        emission = target
-            .emit(&loaded.chart, &options)
-            .map_err(|failure| failed(failure.diagnostics))?;
-    }
-    emission.canonicalize();
     diagnostics.extend(emission.diagnostics.iter().cloned());
     Ok(CompiledOne {
         name: loaded.display_name,
@@ -556,7 +542,7 @@ fn compile(arguments: CompileArguments) -> Result<Compiled, Failed> {
     })?;
 
     let mut inputs = Vec::new();
-    let mut chart_names = BTreeSet::new();
+    let mut chart_names = ChartNames::default();
     let mut emissions = Vec::new();
     let mut lowering = LoweringReport::default();
     let mut diagnostics = Vec::new();
@@ -606,7 +592,7 @@ fn compile(arguments: CompileArguments) -> Result<Compiled, Failed> {
 }
 
 fn make_emit_options(
-    target: TargetChoice,
+    target: BuiltinTarget,
     allow_loss: Vec<LossChoice>,
     chart_stem: Option<String>,
     overall_difficulty: Option<DifficultyTenths>,
@@ -644,56 +630,6 @@ struct CompileJson<'a> {
     publication: Publication,
     lowering: JsonLoweringReport,
     diagnostics: Vec<JsonDiagnostic<'a>>,
-}
-
-#[derive(Debug, Serialize)]
-struct JsonLoweringReport {
-    losses: Vec<JsonLossRecord>,
-    quantization: JsonQuantization,
-}
-
-impl JsonLoweringReport {
-    fn new(report: &LoweringReport) -> Self {
-        Self {
-            losses: report.losses.iter().map(JsonLossRecord::from).collect(),
-            quantization: JsonQuantization {
-                object_time_values_changed: report.quantization.object_time_values_changed,
-                control_time_values_changed: report.quantization.control_time_values_changed,
-                non_time_numeric_values_changed: report
-                    .quantization
-                    .non_time_numeric_values_changed,
-            },
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct JsonLossRecord {
-    category: &'static str,
-    object_ids: Vec<String>,
-    locations: Vec<JsonLocation>,
-}
-
-impl From<&bmir_target::LossRecord> for JsonLossRecord {
-    fn from(record: &bmir_target::LossRecord) -> Self {
-        Self {
-            category: record.category.as_str(),
-            object_ids: record
-                .object_ids
-                .iter()
-                .map(|id| id.get().to_string())
-                .collect(),
-            locations: record.locations.iter().map(JsonLocation::from).collect(),
-        }
-    }
-}
-
-#[allow(clippy::struct_field_names)] // These are stable LoweringReport wire-field names.
-#[derive(Debug, Serialize)]
-struct JsonQuantization {
-    object_time_values_changed: u64,
-    control_time_values_changed: u64,
-    non_time_numeric_values_changed: u64,
 }
 
 fn load_failure(command: &str, json: bool, failure: LoadFailure) -> Reply {

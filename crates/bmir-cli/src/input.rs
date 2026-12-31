@@ -5,10 +5,9 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
+use bmir_bundle::cli_error;
 use bmir_core::{Chart, Diagnostic, read};
 use bmir_import::ImportOptions;
-
-use crate::diagnostics::cli_error;
 
 #[derive(Debug)]
 pub(crate) struct LoadedChart {

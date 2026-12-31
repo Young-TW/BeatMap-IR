@@ -1,9 +1,8 @@
 use std::io::Write;
 
+use bmir_bundle::{JsonDiagnostic, SCHEMA_VERSION};
 use bmir_core::{Chart, Diagnostic, ObjectKind, Severity};
 use serde::Serialize;
-
-use crate::diagnostics::{JsonDiagnostic, SCHEMA_VERSION};
 
 const INSPECT_SCHEMA: &str = "bmir-cli-inspect";
 
