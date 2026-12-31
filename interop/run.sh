@@ -32,24 +32,25 @@ build() { # project output options...
 has() { [[ " ${GAMES[*]} " == *" $1 "* ]]; }
 
 if has overkey; then
-    source=${OVERKEY:-$WORK/OverKey}
-    [ -d "$source" ] || git clone --quiet https://github.com/Young-TW/OverKey "$source"
     rm -rf "$WORK/overkey-src" && mkdir "$WORK/overkey-src"
-    # Not a pipe: tar may stop reading early, which would fail with pipefail.
-    git -C "$source" archive -o "$WORK/overkey.tar" "$OVERKEY_REF" include src
-    tar xf "$WORK/overkey.tar" -C "$WORK/overkey-src"
+    if [ -n "${OVERKEY:-}" ]; then
+        # Only committed files from a local checkout, never uncommitted changes.
+        # Not a pipe: tar may stop reading early, which would fail with pipefail.
+        git -C "$OVERKEY" archive -o "$WORK/overkey.tar" "$OVERKEY_REF" include src
+        tar xf "$WORK/overkey.tar" -C "$WORK/overkey-src"
+    else
+        curl -fsSL "https://github.com/Young-TW/OverKey/archive/$OVERKEY_REF.tar.gz" \
+            -o "$WORK/overkey.tar.gz"
+        tar xzf "$WORK/overkey.tar.gz" -C "$WORK/overkey-src" --strip-components=1
+    fi
     c++ -std=c++20 -O1 -I"$WORK/overkey-src/include" interop/overkey/main.cpp \
         "$WORK"/overkey-src/src/{map,scroll,play,hitsounds}.cpp -o "$WORK/overkey-dump"
 fi
 if has quaver; then
-    if [ ! -d "$WORK/Quaver.API/.git" ]; then
-        rm -rf "$WORK/Quaver.API"
-        git init --quiet "$WORK/Quaver.API"
-        git -C "$WORK/Quaver.API" remote add origin https://github.com/Quaver/Quaver.API
-    fi
-    # Fetch the tested revision itself, rather than relying on clone's refs.
-    git -C "$WORK/Quaver.API" fetch --quiet --depth 1 origin "$QUAVER_REF"
-    git -C "$WORK/Quaver.API" checkout --quiet --detach FETCH_HEAD
+    rm -rf "$WORK/Quaver.API" && mkdir "$WORK/Quaver.API"
+    curl -fsSL "https://github.com/Quaver/Quaver.API/archive/$QUAVER_REF.tar.gz" \
+        -o "$WORK/quaver.tar.gz"
+    tar xzf "$WORK/quaver.tar.gz" -C "$WORK/Quaver.API" --strip-components=1
     build "$WORK/Quaver.API/Quaver.API" "$WORK/quaver-api"
     build interop/quaver "$WORK/quaver" -p:QuaverApi="$WORK/quaver-api"
 fi
