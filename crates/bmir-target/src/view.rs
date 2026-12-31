@@ -475,9 +475,8 @@ impl<'a> LoweringContext<'a> {
                 ObjectKind::Hold { .. } => ObjectKindCapability::Hold,
                 ObjectKind::Mine { .. } | ObjectKind::MineHold { .. } => ObjectKindCapability::Mine,
             };
-            if !(self.descriptor.object_kinds.contains(&capability)
-                || capability == ObjectKindCapability::Mine && drop_mines)
-            {
+            // An unsupported mine was already reported above.
+            if !object.kind.is_mine() && !self.descriptor.object_kinds.contains(&capability) {
                 self.diagnostics.push(target_error_at(
                     self.descriptor.id.clone(),
                     "E_TARGET_OBJECT_KIND",

@@ -9,11 +9,15 @@
 use flate2 as _;
 
 mod backend;
+pub mod build;
 mod diagnostics;
 mod publish;
 mod target_json;
 
 pub use backend::{BuiltinTarget, ChartNames};
 pub use diagnostics::*;
-pub use publish::{OutputKind, Publication, PublishedFile, publish_directory, publish_emissions};
+pub use publish::{
+    AssetRoot, OutputKind, Publication, PublishedFile, publish_directory, publish_emissions,
+    publish_or_replace_directory,
+};
 pub use target_json::TargetsJson;

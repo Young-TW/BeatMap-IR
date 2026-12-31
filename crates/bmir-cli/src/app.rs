@@ -570,7 +570,7 @@ fn compile(arguments: CompileArguments) -> Result<Compiled, Failed> {
             .merge_assign(report.quantization)
             .map_err(|error| usage("E_TARGET_NUMERIC_RANGE", error.to_string()))?;
         inputs.push(one.name);
-        emissions.push((one.root, one.emission));
+        emissions.push((one.root.into(), one.emission));
     }
     lowering.canonicalize();
     let kind = if archive {

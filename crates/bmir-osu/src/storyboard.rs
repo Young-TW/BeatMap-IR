@@ -11,6 +11,15 @@ fn strings(chart: &Chart, descriptor: &TargetDescriptor, member: &str) -> Option
     if !descriptor.known_extensions.contains(STORYBOARD_EXTENSION) {
         return Some(Vec::new());
     }
+    member_strings(chart, member)
+}
+
+/// Files of a well-formed storyboard, as paths relative to the chart.
+pub fn storyboard_files(chart: &Chart) -> Vec<String> {
+    member_strings(chart, "files").unwrap_or_default()
+}
+
+fn member_strings(chart: &Chart, member: &str) -> Option<Vec<String>> {
     let key = ExtensionKey::new(STORYBOARD_EXTENSION).expect("constant key is valid");
     let Some(value) = chart.extensions.get(&key) else {
         return Some(Vec::new());

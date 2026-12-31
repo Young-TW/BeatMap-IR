@@ -20,4 +20,4 @@ pub use format::{
     OsuSoundEvent, OsuTimingPoint, TAP_TYPE, encode_osu_file, encode_osu_file_string, format_f64,
 };
 pub use lane::{LaneError, lane_to_x, x_to_lane};
-pub use storyboard::STORYBOARD_EXTENSION;
+pub use storyboard::{STORYBOARD_EXTENSION, storyboard_files};

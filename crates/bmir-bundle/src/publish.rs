@@ -7,15 +7,39 @@ use std::ffi::OsStr;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use bmir_core::{Diagnostic, OutputPath, validate_output_path};
 use bmir_target::{AssetBinding, Emission, OutputFile};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::{Builder, TempDir};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::diagnostics::{canonical, cli_error};
+
+/// Where the assets of an emission are read from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AssetRoot {
+    directory: PathBuf,
+    /// Contents by asset path; these take precedence over files.
+    memory: Arc<BTreeMap<String, Vec<u8>>>,
+}
+
+impl AssetRoot {
+    pub fn new(directory: PathBuf, memory: BTreeMap<String, Vec<u8>>) -> Self {
+        Self {
+            directory,
+            memory: Arc::new(memory),
+        }
+    }
+}
+
+impl From<PathBuf> for AssetRoot {
+    fn from(directory: PathBuf) -> Self {
+        Self::new(directory, BTreeMap::new())
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PlannedAsset {
@@ -32,7 +56,7 @@ struct PreparedAsset {
     sha256: [u8; 32],
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PublishedFile {
     pub path: String,
     pub bytes: u64,
@@ -67,19 +91,19 @@ pub enum OutputKind {
 ///
 /// Returns why nothing was published.
 pub fn publish_emissions(
-    emissions: &[(PathBuf, Emission)],
+    emissions: &[(AssetRoot, Emission)],
     destination: &Path,
     kind: OutputKind,
 ) -> Result<Publication, Vec<Diagnostic>> {
     ensure_platform_supported()?;
     let mut files = Vec::new();
-    let mut assets: Vec<(PathBuf, PlannedAsset)> = Vec::new();
+    let mut assets: Vec<(AssetRoot, PlannedAsset)> = Vec::new();
     for (root, emission) in emissions {
         files.extend(emission.files.iter().cloned());
         for binding in &emission.assets {
             let plan = planned_asset(binding)?;
             // Difficulties of one song normally share their audio and images.
-            let same = |(other_root, other): &(PathBuf, PlannedAsset)| {
+            let same = |(other_root, other): &(AssetRoot, PlannedAsset)| {
                 other_root == root
                     && other.source_path == plan.source_path
                     && other.output_path == plan.output_path
@@ -115,6 +139,108 @@ pub fn publish_directory(
     atomic_no_replace_rename(&destination, staging.path()).map_err(|error| vec![error])?;
     let _published_path = staging.keep();
     Ok(())
+}
+
+/// Like [`publish_directory`], but an existing destination which `replaceable`
+/// accepts is exchanged with the new directory and then removed.
+///
+/// # Errors
+///
+/// Returns the errors of `fill` or `replaceable`, or why nothing was published.
+pub fn publish_or_replace_directory(
+    destination: &Path,
+    replaceable: impl Fn(&Path) -> Result<(), String>,
+    fill: impl FnOnce(&Path) -> Result<(), Vec<Diagnostic>>,
+) -> Result<(), Vec<Diagnostic>> {
+    ensure_platform_supported()?;
+    let opened = Destination::open(destination)?;
+    if fs::symlink_metadata(&opened.path).is_err() {
+        return publish_directory(destination, fill);
+    }
+    let check = || {
+        replaceable(&opened.path).map_err(|reason| {
+            vec![cli_error(
+                "E_CLI_DEST_MODIFIED",
+                format!("will not replace {}: {reason}", opened.path.display()),
+            )]
+        })
+    };
+    check()?;
+    let staging = staging_beside(&opened)?;
+    fill(staging.path())?;
+    // Filling can take a while; do not discard files added meanwhile.
+    check()?;
+    atomic_exchange(&opened, staging.path()).map_err(|error| vec![error])
+    // Dropping `staging` removes the previous contents, which now live there.
+}
+
+/// Copy verified assets below `directory`, keeping their relative paths.
+pub(crate) fn stage_assets(
+    directory: &Path,
+    root: &AssetRoot,
+    bindings: &[AssetBinding],
+) -> Result<(), Vec<Diagnostic>> {
+    let mut plans = Vec::new();
+    for binding in bindings {
+        plans.push((root.clone(), planned_asset(binding)?));
+    }
+    for mut asset in preflight_assets(plans)? {
+        let path = directory.join(&asset.plan.source_path);
+        let mut copy = || -> io::Result<()> {
+            fs::create_dir_all(path.parent().expect("an asset is below the root"))?;
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
+            io::copy(&mut asset.source, &mut output)?;
+            output.flush()?;
+            if hash_reader(File::open(&path)?)? == asset.sha256 {
+                Ok(())
+            } else {
+                Err(io::Error::other("the copy failed verification"))
+            }
+        };
+        copy().map_err(|error| {
+            vec![output_cli_error(
+                "E_CLI_STAGING_WRITE",
+                format!("cannot copy asset {:?}: {error}", asset.plan.source_path),
+                &asset.plan.output_path,
+            )]
+        })?;
+    }
+    Ok(())
+}
+
+/// Every regular file below `directory`, sorted by its `/`-separated path.
+///
+/// # Errors
+///
+/// Fails for entries which are neither files nor directories.
+pub(crate) fn list_files(directory: &Path) -> io::Result<Vec<PublishedFile>> {
+    fn visit(directory: &Path, prefix: &str, files: &mut Vec<PublishedFile>) -> io::Result<()> {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let path = format!("{prefix}{}", name.to_string_lossy());
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                visit(&entry.path(), &format!("{path}/"), files)?;
+            } else if kind.is_file() {
+                files.push(PublishedFile {
+                    path,
+                    bytes: entry.metadata()?.len(),
+                    sha256: hex(&hash_reader(File::open(entry.path())?)?),
+                });
+            } else {
+                return Err(io::Error::other(format!("{path:?} is not a regular file")));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    visit(directory, "", &mut files)?;
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(files)
 }
 
 fn staging_beside(destination: &Destination) -> Result<TempDir, Vec<Diagnostic>> {
@@ -191,6 +317,14 @@ struct Destination {
 
 impl Destination {
     fn preflight(requested: &Path) -> Result<Self, Vec<Diagnostic>> {
+        let destination = Self::open(requested)?;
+        destination.check_absent()?;
+        destination.check_case_equivalent_sibling()?;
+        Ok(destination)
+    }
+
+    /// Resolve the parent directory without looking at the destination itself.
+    fn open(requested: &Path) -> Result<Self, Vec<Diagnostic>> {
         let name = requested
             .file_name()
             .filter(|name| !name.is_empty())
@@ -259,15 +393,12 @@ impl Destination {
                 ),
             )]
         })?;
-        let destination = Self {
+        Ok(Self {
             parent_path,
             parent,
             name,
             path,
-        };
-        destination.check_absent()?;
-        destination.check_case_equivalent_sibling()?;
-        Ok(destination)
+        })
     }
 
     fn check_absent(&self) -> Result<(), Vec<Diagnostic>> {
@@ -407,13 +538,17 @@ fn canonical_source_root(source_root: &Path) -> Result<PathBuf, Vec<Diagnostic>>
 }
 
 fn preflight_assets(
-    plans: Vec<(PathBuf, PlannedAsset)>,
+    plans: Vec<(AssetRoot, PlannedAsset)>,
 ) -> Result<Vec<PreparedAsset>, Vec<Diagnostic>> {
     let mut prepared = Vec::new();
     let mut diagnostics = Vec::new();
     for (source_root, plan) in plans {
-        let source_root = canonical_source_root(&source_root)?;
-        match preflight_asset(&source_root, plan) {
+        let result = if let Some(bytes) = source_root.memory.get(&plan.source_path) {
+            memory_asset(bytes, plan)
+        } else {
+            preflight_asset(&canonical_source_root(&source_root.directory)?, plan)
+        };
+        match result {
             Ok(asset) => prepared.push(asset),
             Err(diagnostic) => diagnostics.push(diagnostic),
         }
@@ -457,7 +592,7 @@ fn preflight_asset(source_root: &Path, plan: PlannedAsset) -> Result<PreparedAss
             &plan.output_path,
         ));
     }
-    let mut source = File::open(&source_path).map_err(|error| {
+    let source = File::open(&source_path).map_err(|error| {
         output_cli_error(
             "E_CLI_ASSET_READ",
             format!("cannot open asset {:?}: {error}", plan.source_path),
@@ -465,6 +600,32 @@ fn preflight_asset(source_root: &Path, plan: PlannedAsset) -> Result<PreparedAss
         )
     })?;
     let metadata = regular_file_metadata(source.metadata(), &plan)?;
+    prepare_asset(source, metadata.len(), plan)
+}
+
+/// Give in-memory contents the same open-file representation as other assets.
+fn memory_asset(bytes: &[u8], plan: PlannedAsset) -> Result<PreparedAsset, Diagnostic> {
+    let write = || -> io::Result<File> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(bytes)?;
+        file.seek(SeekFrom::Start(0))?;
+        Ok(file)
+    };
+    let source = write().map_err(|error| {
+        output_cli_error(
+            "E_CLI_STAGING_WRITE",
+            format!("cannot store asset {:?}: {error}", plan.source_path),
+            &plan.output_path,
+        )
+    })?;
+    prepare_asset(source, bytes.len() as u64, plan)
+}
+
+fn prepare_asset(
+    mut source: File,
+    size: u64,
+    plan: PlannedAsset,
+) -> Result<PreparedAsset, Diagnostic> {
     let sha256 = hash_reader(&mut source).map_err(|error| {
         output_cli_error(
             "E_CLI_ASSET_READ",
@@ -499,7 +660,7 @@ fn preflight_asset(source_root: &Path, plan: PlannedAsset) -> Result<PreparedAss
     Ok(PreparedAsset {
         plan,
         source,
-        size: metadata.len(),
+        size,
         sha256,
     })
 }
@@ -938,10 +1099,11 @@ fn atomic_no_replace_rename(destination: &Destination, staging: &Path) -> Result
     let staging_name = staging
         .file_name()
         .expect("tempdir always has a final component");
-    rename_no_replace_at(
+    rename_at(
         &destination.parent,
         staging_name,
         OsStr::new(&destination.name),
+        rustix::fs::RenameFlags::NOREPLACE,
     )
     .map_err(|error| {
         let code = if error.kind() == io::ErrorKind::AlreadyExists {
@@ -959,19 +1121,50 @@ fn atomic_no_replace_rename(destination: &Destination, staging: &Path) -> Result
     })
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn atomic_exchange(destination: &Destination, staging: &Path) -> Result<(), Diagnostic> {
+    rename_at(
+        &destination.parent,
+        staging
+            .file_name()
+            .expect("tempdir always has a final component"),
+        OsStr::new(&destination.name),
+        rustix::fs::RenameFlags::EXCHANGE,
+    )
+    .map_err(|error| {
+        cli_error(
+            "E_CLI_PUBLISH_RENAME",
+            format!(
+                "cannot exchange {} with the new build: {error}; the existing destination was not modified",
+                destination.path.display()
+            ),
+        )
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+fn atomic_exchange(_destination: &Destination, _staging: &Path) -> Result<(), Diagnostic> {
+    unreachable!("unsupported hosts are rejected before source preflight or staging")
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
 fn atomic_no_replace_rename(_destination: &Destination, _staging: &Path) -> Result<(), Diagnostic> {
     unreachable!("unsupported hosts are rejected before source preflight or staging")
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-fn rename_no_replace_at(parent: &File, source: &OsStr, destination: &OsStr) -> io::Result<()> {
+fn rename_at(
+    parent: &File,
+    source: &OsStr,
+    destination: &OsStr,
+    flags: rustix::fs::RenameFlags,
+) -> io::Result<()> {
     rustix::fs::renameat_with(
         parent,
         Path::new(source),
         parent,
         Path::new(destination),
-        rustix::fs::RenameFlags::NOREPLACE,
+        flags,
     )
     .map_err(|error| io::Error::from_raw_os_error(error.raw_os_error()))
 }
@@ -1046,7 +1239,7 @@ mod tests {
         let assets = preflight_assets(
             plans
                 .into_iter()
-                .map(|plan| (temp.path().to_owned(), plan))
+                .map(|plan| (temp.path().to_owned().into(), plan))
                 .collect(),
         )
         .unwrap();
@@ -1071,7 +1264,7 @@ mod tests {
     fn rename_no_replace_preserves_a_raced_destination() {
         use std::ffi::OsStr;
 
-        use super::rename_no_replace_at;
+        use super::rename_at;
 
         let parent = tempdir().unwrap();
         fs::create_dir(parent.path().join("stage")).unwrap();
@@ -1079,8 +1272,13 @@ mod tests {
         fs::create_dir(parent.path().join("dest")).unwrap();
         fs::write(parent.path().join("dest/original"), b"original").unwrap();
         let parent_file = fs::File::open(parent.path()).unwrap();
-        let error = rename_no_replace_at(&parent_file, OsStr::new("stage"), OsStr::new("dest"))
-            .unwrap_err();
+        let error = rename_at(
+            &parent_file,
+            OsStr::new("stage"),
+            OsStr::new("dest"),
+            rustix::fs::RenameFlags::NOREPLACE,
+        )
+        .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(
             fs::read(parent.path().join("dest/original")).unwrap(),
