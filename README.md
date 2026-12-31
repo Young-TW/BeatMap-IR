@@ -163,6 +163,7 @@ CI 每週執行一次 interop，遊戲改版造成的差異會直接顯示為失
 
 - [`docs/bmir-v1.md`](docs/bmir-v1.md)：核心資料模型、序列化、時間與驗證規則。
 - [`docs/dsl.md`](docs/dsl.md)：`.bmdsl` 拍點語言。
+- [`docs/python-api.md`](docs/python-api.md)：Python 前端的 API 設計（尚未實作）。
 - [`docs/target-lowering.md`](docs/target-lowering.md)：各 target 的能力、精確 lowering、diagnostics 與輸出安全規格。
 - [`docs/rust-implementation.md`](docs/rust-implementation.md)：crate 邊界、API、CLI 與測試契約。
 - [`fixtures/README.md`](fixtures/README.md)：測試資料內容、預期結果與人工 golden 的推導。
