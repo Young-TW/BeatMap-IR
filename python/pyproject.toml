@@ -8,6 +8,7 @@ description = "Write rhythm game charts in Python for osu!mania, Quaver, and Ove
 readme = "README.md"
 requires-python = ">=3.11"
 license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 dynamic = ["version"]
 keywords = ["rhythm-game", "beatmap", "osu-mania", "quaver"]
 classifiers = [

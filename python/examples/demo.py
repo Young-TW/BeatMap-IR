@@ -47,7 +47,7 @@ hard.hold(t, lane=3, length=2)
 for i in range(6):
     hard.tap(t + 2 + F(i, 3), lane=i % 4)
 hard.mine(t + 5, lane=1)
-hard.scroll(16, "1.5")
+hard.scroll(8, "1.5")
 hard.kiai(8, 16)
 
 wide = song.chart("7K Hard", keys=7, od=8)

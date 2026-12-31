@@ -2,7 +2,7 @@
 
 ## 2026-12-31：可重複執行的 interop
 
-`interop/run.sh` 編譯各遊戲自己的程式碼，印出它從 BMIR 輸出讀到的內容，再和 `interop/expected` 比對。CI 也會執行。
+`interop/run.sh` 編譯各遊戲自己的程式碼，印出它從 BMIR 輸出讀到的內容，再和 `interop/expected` 比對。案例包含 `python/examples/demo.py` 的輸出，其音符時間與 lane 另以獨立計算核對過。CI 也會執行。
 
 | 遊戲 | 使用的程式碼 | 檢查內容 |
 | --- | --- | --- |

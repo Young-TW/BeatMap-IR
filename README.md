@@ -1,9 +1,9 @@
 # BeatMap IR
 
-BeatMap IR（BMIR）是一個 target-neutral 的下落式音遊譜面中介表示。它可以匯入 `.osu` 與 `.qua`，也可以用內建的拍點語言寫譜，再輸出成 osu!mania、Quaver 或 OverKey 可讀取的格式。
+BeatMap IR（BMIR）是一個 target-neutral 的下落式音遊譜面中介表示。它可以匯入 `.osu` 與 `.qua`，也可以用 Python 或內建的拍點語言寫譜，再輸出成 osu!mania、Quaver 或 OverKey 可讀取的格式。
 
 ```text
-.osu / .qua / .osz / .qp        .bmdsl
+.osu / .qua / .osz / .qp        .bmdsl / Python
            │ import               │ 拍點解析
            └──────────┬───────────┘
                       ▼
@@ -36,6 +36,21 @@ BeatMap IR（BMIR）是一個 target-neutral 的下落式音遊譜面中介表�
 每個 target 保留哪些可選特性，可用 `bmir targets --json` 查看。
 
 所有 emitter 都會再次執行核心與 target validation；失敗不會產生 partial emission。量化、量化後碰撞、非有限數值與資產檔名衝突都是錯誤，不能靠刪資料換取成功輸出。
+
+## Python
+
+`bmir` 套件用一支 Python 程式產生整首歌的所有難度，並一次輸出給多款遊戲：
+
+```python
+from bmir import Osu, Quaver, Song, rows
+
+song = Song(title="Example", artist="Composer", creator="Mapper", audio="audio.ogg", bpm=180)
+chart = song.chart("4K Hard", keys=4, od=8)
+chart.place(0, rows("x... .x.. ..x. ...x", step="1/4") * 16)
+song.build("dist", [Osu(), Quaver()])
+```
+
+以 `pip install ./python` 安裝（需要 Python 3.11 與 Rust）。說明見 [`docs/python-api.md`](docs/python-api.md)，完整範例見 [`python/examples/demo.py`](python/examples/demo.py)。
 
 ## CLI
 
@@ -136,7 +151,9 @@ cargo build --release
 - `crates/bmir-import`：`.osu` 與 `.qua` 匯入，不存取檔案系統。
 - `crates/bmir-dsl`：`.bmdsl` 拍點語言。
 - `crates/bmir`：對外 facade；以 `osu`、`quaver`、`overkey` 或 `all-targets` features 選用後端。
-- `crates/bmir-cli`：`bmir` 執行檔、壓縮檔讀寫與原子發布。
+- `crates/bmir-bundle`：一次編譯多張譜面與多款遊戲、壓縮檔輸出與原子發布；CLI 與 Python 共用。
+- `crates/bmir-cli`：`bmir` 執行檔與壓縮檔匯入。
+- `crates/bmir-python`：Python 套件的原生模組；套件本身在 `python/`。
 
 ## 測試與驗證
 
@@ -147,9 +164,17 @@ cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 ```
 
+Python 套件的檢查在 `python/` 下執行，需要 [uv](https://docs.astral.sh/uv/)：
+
+```bash
+uv sync
+uv run ruff format --check . && uv run ruff check . && uv run mypy
+uv run pytest
+```
+
 `fixtures/` 包含合法／非法核心 corpus、人工審核的 `.osu`／`.qua` goldens 與 OverKey reference parser case。`schema/bmir-v1.schema.json` 供外部前端及 CI 使用；Rust semantic validation 仍是 overlap、collision 與 temporal rules 的權威。
 
-以下檢查使用遊戲自己的程式碼，需要 C++ 編譯器與 .NET 10 SDK：
+以下檢查使用遊戲自己的程式碼，需要 C++ 編譯器、.NET 10 SDK 與 uv：
 
 ```bash
 interop/run.sh                       # 比對 fixtures；也可指定 overkey、quaver 或 osu
@@ -163,7 +188,7 @@ CI 每週執行一次 interop，遊戲改版造成的差異會直接顯示為失
 
 - [`docs/bmir-v1.md`](docs/bmir-v1.md)：核心資料模型、序列化、時間與驗證規則。
 - [`docs/dsl.md`](docs/dsl.md)：`.bmdsl` 拍點語言。
-- [`docs/python-api.md`](docs/python-api.md)：Python 前端的 API 設計（尚未實作）。
+- [`docs/python-api.md`](docs/python-api.md)：Python 前端的使用說明與實作。
 - [`docs/target-lowering.md`](docs/target-lowering.md)：各 target 的能力、精確 lowering、diagnostics 與輸出安全規格。
 - [`docs/rust-implementation.md`](docs/rust-implementation.md)：crate 邊界、API、CLI 與測試契約。
 - [`fixtures/README.md`](fixtures/README.md)：測試資料內容、預期結果與人工 golden 的推導。
