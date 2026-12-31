@@ -42,8 +42,14 @@ if has overkey; then
         "$WORK"/overkey-src/src/{map,scroll,play,hitsounds}.cpp -o "$WORK/overkey-dump"
 fi
 if has quaver; then
-    [ -d "$WORK/Quaver.API" ] || git clone --quiet https://github.com/Quaver/Quaver.API "$WORK/Quaver.API"
-    git -C "$WORK/Quaver.API" checkout --quiet "$QUAVER_REF"
+    if [ ! -d "$WORK/Quaver.API/.git" ]; then
+        rm -rf "$WORK/Quaver.API"
+        git init --quiet "$WORK/Quaver.API"
+        git -C "$WORK/Quaver.API" remote add origin https://github.com/Quaver/Quaver.API
+    fi
+    # Fetch the tested revision itself, rather than relying on clone's refs.
+    git -C "$WORK/Quaver.API" fetch --quiet --depth 1 origin "$QUAVER_REF"
+    git -C "$WORK/Quaver.API" checkout --quiet --detach FETCH_HEAD
     build "$WORK/Quaver.API/Quaver.API" "$WORK/quaver-api"
     build interop/quaver "$WORK/quaver" -p:QuaverApi="$WORK/quaver-api"
 fi
