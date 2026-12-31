@@ -7,7 +7,8 @@
 #                                               after a round trip through BMIR
 #
 # Build output goes to WORK (default: target/interop). OVERKEY may point to a
-# local OverKey checkout; only its committed files are used.
+# local OverKey checkout; only its committed files are used. The Python example
+# needs uv.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -38,7 +39,7 @@ if has overkey; then
     git -C "$source" archive -o "$WORK/overkey.tar" "$OVERKEY_REF" include src
     tar xf "$WORK/overkey.tar" -C "$WORK/overkey-src"
     c++ -std=c++20 -O1 -I"$WORK/overkey-src/include" interop/overkey/main.cpp \
-        "$WORK"/overkey-src/src/{map,scroll,play,hitsounds}.cpp -o "$WORK/overkey"
+        "$WORK"/overkey-src/src/{map,scroll,play,hitsounds}.cpp -o "$WORK/overkey-dump"
 fi
 if has quaver; then
     [ -d "$WORK/Quaver.API" ] || git clone --quiet https://github.com/Quaver/Quaver.API "$WORK/Quaver.API"
@@ -52,10 +53,33 @@ fi
 
 dump() { # game file...
     case $1 in
-    overkey) "$WORK/overkey" "${@:2}" ;;
+    overkey) "$WORK/overkey-dump" "${@:2}" ;;
     quaver) "$WORK/quaver/quaver" "${@:2}" ;;
     osu) "$WORK/osu/osu" "${@:2}" 2>/dev/null | grep -v '^\[' ;;
     esac
+}
+
+# Compare what the game read with the reviewed text.
+compare() { # name actual
+    if [ -n "${UPDATE:-}" ]; then
+        mkdir -p interop/expected
+        cp "$2" "interop/expected/$1.txt"
+    fi
+    if diff -u "interop/expected/$1.txt" "$2"; then
+        echo "ok $1"
+    else
+        failed=1
+    fi
+}
+
+# Build the Python example once and compare one of its outputs.
+check_python() { # game target archive-extension
+    [ -d "$WORK/python" ] ||
+        uv run --quiet --project python python python/examples/demo.py "$WORK/python" >/dev/null
+    rm -rf "$WORK/case" && mkdir "$WORK/case"
+    unzip -q "$WORK/python/$2.$3" -d "$WORK/case/out"
+    dump "$1" "$WORK"/case/out/*.{osu,qua} >"$WORK/case/actual" 2>&1 || true
+    compare "$2-python" "$WORK/case/actual"
 }
 
 # Compile one fixture and compare what the game reads with the reviewed text.
@@ -71,19 +95,12 @@ check() { # game target fixture options...
     "$BMIR" compile "$WORK/case/chart.bmir" --target "$target" -o "$WORK/case/out" "${@:4}" \
         >/dev/null 2>"$WORK/case/log" || { cat "$WORK/case/log"; failed=1; return; }
     dump "$game" "$WORK"/case/out/*.{osu,qua} >"$WORK/case/actual" 2>&1 || true
-    if [ -n "${UPDATE:-}" ]; then
-        mkdir -p interop/expected
-        cp "$WORK/case/actual" "interop/expected/$name.txt"
-    fi
-    if diff -u "interop/expected/$name.txt" "$WORK/case/actual"; then
-        echo "ok $name"
-    else
-        failed=1
-    fi
+    compare "$name" "$WORK/case/actual"
 }
 
 shopt -s nullglob
 valid=fixtures/core/valid
+rm -rf "$WORK/python"
 loss=(--allow-loss drop-mines --allow-loss drop-scroll)
 if has overkey; then
     check overkey overkey-osu-v1 $valid/complete.bmir "${loss[@]}"
@@ -92,6 +109,7 @@ if has overkey; then
     check overkey overkey-qua-v1 interop/fixtures/sounds.bmir
     check overkey overkey-qua-v1 interop/fixtures/reverse.bmir
     check overkey overkey-qua-v1 $valid/features.bmir --allow-loss drop-mines
+    check_python overkey overkey-qua-v1 qp
     # The capability tables must match what the game accepts.
     for target in overkey-osu-v1 overkey-qua-v1; do
         ours=$("$BMIR" targets --json | python3 -c '
@@ -107,11 +125,13 @@ fi
 if has quaver; then
     check quaver quaver-v1 $valid/complete.bmir
     check quaver quaver-v1 $valid/features.bmir
+    check_python quaver quaver-v1 qp
 fi
 if has osu; then
     check osu osu-mania-v14 $valid/complete.bmir "${loss[@]}"
     check osu osu-mania-v14 $valid/features.bmir "${loss[@]}"
     check osu osu-mania-dual-v14 interop/fixtures/dual.bmir
+    check_python osu osu-mania-v14 osz
 fi
 
 # Real maps: the game must read the same thing before and after BMIR.
